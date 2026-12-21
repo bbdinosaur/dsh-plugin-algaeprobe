@@ -30,6 +30,7 @@ class ExtractedVideoTracks:
     num_tracks: int
     num_frames_processed: int
     native_fps: float
+    container_fps: float
     frame_width_px: int
     frame_height_px: int
     pixel_size_um: float
@@ -37,6 +38,9 @@ class ExtractedVideoTracks:
     median_track_duration_s: float
     preview_png_base64: Optional[str]
     tracks_preview: List[Dict[str, Any]]
+    raw_frame_tracks: List[Dict[str, Any]]
+    fallback_frames_b64: Optional[List[str]] = None
+    fallback_frame_indices: Optional[List[int]] = None
 
 
 def _load_video_frames_gray(
@@ -156,8 +160,8 @@ def extract_tracks_from_video(
     # Expected cell area in processed pixels
     cell_rad_px = max(1.1, 0.5 * float(cell_diam_um) / max(eff_px_um, 1e-3))
     expected_area = math.pi * (cell_rad_px ** 2)
-    min_area_px = max(2, int(math.floor(0.18 * expected_area)))
-    max_area_px = max(min_area_px + 12, int(math.ceil(9.0 * expected_area)))
+    min_area_px = min(max(2, int(math.floor(0.10 * expected_area))), 60)
+    max_area_px = max(min_area_px + 16, int(math.ceil(9.0 * expected_area)))
 
     # Decide polarity if imaging_mode == "auto"
     mid_f = frames[frames.shape[0] // 2].astype(np.float32)
@@ -298,6 +302,8 @@ def extract_tracks_from_video(
     track_speeds: List[float] = []
     track_durs: List[float] = []
     tracks_preview: List[Dict[str, Any]] = []
+    raw_frame_tracks: List[Dict[str, Any]] = []
+    px_safe = max(float(pixel_size_um), 1e-6)
 
     with open(out_csv, "w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f)
@@ -313,6 +319,16 @@ def extract_tracks_from_video(
             dur = float(arr_t[-1] - arr_t[0])
             track_speeds.append(sp)
             track_durs.append(dur)
+            if len(raw_frame_tracks) < 72:
+                raw_frame_tracks.append(
+                    {
+                        "track_id": out_idx,
+                        "frames": [int(p[0]) for p in pts],
+                        "times_s": [float(p[1]) for p in pts],
+                        "xy_um": [[float(p[2]), float(p[3])] for p in pts],
+                        "xy_px": [[round(float(p[2]) / px_safe, 1), round(float(p[3]) / px_safe, 1)] for p in pts],
+                    }
+                )
             if len(tracks_preview) < 32:
                 step = max(1, len(pts) // 60)
                 tracks_preview.append(
@@ -350,11 +366,33 @@ def extract_tracks_from_video(
         if ok_enc:
             preview_b64 = "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode("ascii")
 
+    # For non-HTML5 video containers (.avi / .tif / .tiff), export compact JPEG frames for browser dual-player
+    fallback_frames_b64: Optional[List[str]] = None
+    fallback_frame_indices: Optional[List[int]] = None
+    if vpath.suffix.lower() in (".avi", ".tif", ".tiff"):
+        n_f = int(frames.shape[0])
+        step_fb = max(1, math.ceil(n_f / 72))
+        fb_idxs = list(range(0, n_f, step_fb))
+        fb_imgs: List[str] = []
+        for fi in fb_idxs:
+            g_im = frames[fi]
+            gh, gw = g_im.shape[:2]
+            if gw > 480:
+                nh = max(16, int(round(gh * (480.0 / gw))))
+                g_im = cv2.resize(g_im, (480, nh), interpolation=cv2.INTER_AREA)
+            ok_j, buf_j = cv2.imencode(".jpg", g_im, [int(cv2.IMWRITE_JPEG_QUALITY), 74])
+            if ok_j:
+                fb_imgs.append("data:image/jpeg;base64," + base64.b64encode(buf_j.tobytes()).decode("ascii"))
+        if len(fb_imgs) == len(fb_idxs):
+            fallback_frames_b64 = fb_imgs
+            fallback_frame_indices = fb_idxs
+
     return ExtractedVideoTracks(
         csv_path=out_csv,
         num_tracks=len(valid_tracks),
         num_frames_processed=int(frames.shape[0]),
         native_fps=float(fps),
+        container_fps=float(native_fps),
         frame_width_px=int(orig_w),
         frame_height_px=int(orig_h),
         pixel_size_um=float(pixel_size_um),
@@ -362,4 +400,7 @@ def extract_tracks_from_video(
         median_track_duration_s=float(np.median(track_durs)) if track_durs else 0.0,
         preview_png_base64=preview_b64,
         tracks_preview=tracks_preview,
+        raw_frame_tracks=raw_frame_tracks,
+        fallback_frames_b64=fallback_frames_b64,
+        fallback_frame_indices=fallback_frame_indices,
     )

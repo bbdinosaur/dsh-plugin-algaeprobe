@@ -19,9 +19,9 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from studio_core import AlgaeProbeStudioEngine
@@ -31,6 +31,7 @@ from video_tracker import extract_tracks_from_video
 class AnalyzeRequest(BaseModel):
     file_path: str
     control_file_path: Optional[str] = None
+    video_file_path: Optional[str] = None
     profile_id: Optional[str] = None
     species_preset: str = "chlamydomonas_wt"
     fps: float = 20.0
@@ -237,6 +238,65 @@ def create_app(
             return engine.batch_analyze_folder(**req.model_dump())
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/api/video_stream")
+    def api_video_stream(path: str, request: Request):
+        """RFC 7233 byte-range streaming endpoint for synchronized HTML5 <video> comparison."""
+        p = Path(path).expanduser().resolve()
+        if not p.exists() or not p.is_file():
+            raise HTTPException(status_code=404, detail=f"Video file not found: {p}")
+        ext = p.suffix.lower()
+        mime_map = {
+            ".mp4": "video/mp4",
+            ".webm": "video/webm",
+            ".mov": "video/quicktime",
+            ".avi": "video/x-msvideo",
+            ".mkv": "video/x-matroska",
+        }
+        media_type = mime_map.get(ext, "application/octet-stream")
+        file_size = p.stat().st_size
+        range_header = request.headers.get("range") or request.headers.get("Range")
+
+        if not range_header or not range_header.startswith("bytes="):
+            return FileResponse(
+                p,
+                media_type=media_type,
+                headers={"Accept-Ranges": "bytes", "Cache-Control": "no-cache"},
+            )
+
+        range_spec = range_header.replace("bytes=", "").split(",")[0].strip()
+        start_s, _, end_s = range_spec.partition("-")
+        try:
+            start = int(start_s) if start_s else 0
+            end = int(end_s) if end_s else file_size - 1
+        except ValueError:
+            start, end = 0, file_size - 1
+        start = max(0, min(start, file_size - 1))
+        end = max(start, min(end, file_size - 1))
+        chunk_len = end - start + 1
+
+        def _iter_range():
+            with open(p, "rb") as vf:
+                vf.seek(start)
+                rem = chunk_len
+                while rem > 0:
+                    data = vf.read(min(65536, rem))
+                    if not data:
+                        break
+                    rem -= len(data)
+                    yield data
+
+        return StreamingResponse(
+            _iter_range(),
+            status_code=206,
+            media_type=media_type,
+            headers={
+                "Content-Range": f"bytes {start}-{end}/{file_size}",
+                "Accept-Ranges": "bytes",
+                "Content-Length": str(chunk_len),
+                "Cache-Control": "no-cache",
+            },
+        )
 
     @app.get("/api/download")
     def api_download(path: str):

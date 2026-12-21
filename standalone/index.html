@@ -246,6 +246,13 @@
         <div class="field" style="margin-top:4px;">
           <input type="text" id="ctrlFilePath" placeholder="可选：同批室温对照文件路径" />
         </div>
+        <div class="dropzone" style="padding:7px;margin-top:6px;" onclick="document.getElementById('videoCompFileInput').click()">
+          <div id="videoCompFileLabel" style="font-size:11.5px;">（可选）给 CSV/XML 关联<strong>原视频 (.mp4/.avi/.tif)</strong> 画面对照</div>
+          <input type="file" id="videoCompFileInput" accept=".mp4,.avi,.mov,.webm,.tif,.tiff" style="display:none" onchange="uploadSelectedFile(this, 'video')" />
+        </div>
+        <div class="field" style="margin-top:4px;">
+          <input type="text" id="videoCompFilePath" placeholder="主文件已为视频时无需填写" />
+        </div>
       </div>
 
       <div>
@@ -318,6 +325,7 @@
         <div id="probeContent" style="display:none; flex-direction:column; gap:14px;">
           <div class="kpi-strip" id="probeKpis"></div>
           <div id="anomalyBanner"></div>
+          <div id="videoComparisonBox"></div>
           <div class="grid2">
             <div class="card">
               <h3><span>二维游动轨迹与四模态着色图</span><span id="trajSub" style="font-size:11.5px;color:var(--muted);font-weight:400;"></span></h3>
@@ -510,8 +518,10 @@
     function loadDemo(idx) {
       if (!statePresets || !statePresets.demo_datasets[idx]) return;
       const d = statePresets.demo_datasets[idx];
+      document.getElementById("demoSelect").value = String(idx);
       document.getElementById("filePath").value = d.file_path;
       document.getElementById("ctrlFilePath").value = d.control_file_path || "";
+      document.getElementById("videoCompFilePath").value = "";
       document.getElementById("speciesPreset").value = d.species_preset;
       onSpeciesChange();
       document.getElementById("fpsInput").value = d.fps;
@@ -519,16 +529,24 @@
       runAnalyze();
     }
 
+    function loadDemoById(did) {
+      if (!statePresets || !statePresets.demo_datasets) return;
+      const idx = statePresets.demo_datasets.findIndex(d => d.id === did);
+      if (idx >= 0) loadDemo(idx);
+    }
+
     async function uploadSelectedFile(inputEl, target) {
       if (!inputEl.files || !inputEl.files[0]) return;
       const f = inputEl.files[0];
-      const lbl = document.getElementById(target === "main" ? "mainFileLabel" : "ctrlFileLabel");
+      const lblId = target === "main" ? "mainFileLabel" : (target === "ctrl" ? "ctrlFileLabel" : "videoCompFileLabel");
+      const inpId = target === "main" ? "filePath" : (target === "ctrl" ? "ctrlFilePath" : "videoCompFilePath");
+      const lbl = document.getElementById(lblId);
       lbl.textContent = `正在上传 ${f.name}...`;
       const fd = new FormData();
       fd.append("file", f);
       try {
         const res = await apiFetch("/api/upload", { method: "POST", body: fd });
-        document.getElementById(target === "main" ? "filePath" : "ctrlFilePath").value = res.saved_path;
+        document.getElementById(inpId).value = res.saved_path;
         lbl.innerHTML = `已加载: <strong>${res.file_name}</strong>`;
       } catch (e) {
         lbl.textContent = "上传失败: " + e.message;
@@ -553,6 +571,7 @@
         const body = {
           file_path: fp,
           control_file_path: document.getElementById("ctrlFilePath").value.trim() || null,
+          video_file_path: document.getElementById("videoCompFilePath").value.trim() || null,
           profile_id: document.getElementById("profileSelect").value,
           species_preset: document.getElementById("speciesPreset").value,
           fps: parseFloat(document.getElementById("fpsInput").value) || 20.0,
@@ -598,6 +617,8 @@
             ${anoms.map(a => "• " + a.description_zh).join("<br/>")}
            </div>`
         : `<div class="advice-banner"><strong>局部空间扫描正常：</strong>视野内 5×5 分区未见显著局部机械卡死或异常高剪切热点。</div>`;
+
+      initVideoComparisonPlayer(res);
 
       // 1) Trajectory plot (or video overlay PNG if uploaded video)
       const modeColors = ["#1B4965", "#C85A32", "#2A9D8F", "#D98B2B"];
@@ -670,6 +691,410 @@
               </tr>`).join("")}
           </tbody>
         </table>`;
+    }
+
+    // === Synchronized Original Video vs. AI 4-Mode Motion Comparison Player ===
+    const OVERLAY_COLS = ["#38BDF8", "#FB923C", "#34D399", "#F43F5E"];
+    const OVERLAY_NAMES = ["直行推进", "急转翻滚", "近壁滑行", "受阻停滞"];
+    let vcState = {
+      rafId: null,
+      timerId: null,
+      playing: true,
+      curFrame: 0,
+      speedRate: 0.5,
+      viewMode: "split",
+      wipePct: 50,
+      fbImgs: [],
+      vc: null,
+      spatialMap: null,
+    };
+
+    function stopVcLoops() {
+      if (vcState.rafId) { cancelAnimationFrame(vcState.rafId); vcState.rafId = null; }
+      if (vcState.timerId) { clearInterval(vcState.timerId); vcState.timerId = null; }
+    }
+
+    function drawOverlayTracks(ctx, cw, ch, srcW, srcH, tracks, curFrame, opts, spatialMap) {
+      const sx = cw / Math.max(srcW, 1);
+      const sy = ch / Math.max(srcH, 1);
+      if (opts.showAnom && spatialMap && spatialMap.stall_fraction) {
+        const G = spatialMap.grid_size || 5;
+        const cellW = cw / G, cellH = ch / G;
+        for (let r = 0; r < G; r++) {
+          for (let c = 0; c < G; c++) {
+            const st = (spatialMap.stall_fraction[r] && spatialMap.stall_fraction[r][c]) || 0;
+            const dx = c * cellW, dy = ch - (r + 1) * cellH;
+            if (st >= 0.25) {
+              ctx.fillStyle = `rgba(244, 63, 94, ${Math.min(0.38, st * 0.55).toFixed(2)})`;
+              ctx.fillRect(dx, dy, cellW, cellH);
+            }
+            ctx.strokeStyle = st >= 0.35 ? "rgba(244, 63, 94, 0.85)" : "rgba(255,255,255,0.22)";
+            ctx.lineWidth = st >= 0.35 ? 1.6 : 0.8;
+            ctx.strokeRect(dx, dy, cellW, cellH);
+          }
+        }
+      }
+
+      let activeCount = 0, speedSum = 0;
+      const modeCounts = [0, 0, 0, 0];
+      for (const trk of (tracks || [])) {
+        const pts = trk.points;
+        if (!pts || !pts.length) continue;
+        if (curFrame < pts[0][0] || curFrame > pts[pts.length - 1][0] + 2) continue;
+        let bestIdx = -1;
+        for (let i = 0; i < pts.length; i++) {
+          if (pts[i][0] <= curFrame) bestIdx = i; else break;
+        }
+        if (bestIdx < 0 || curFrame - pts[bestIdx][0] > 3) continue;
+        const curPt = pts[bestIdx];
+        activeCount++;
+        const mId = curPt[4] ?? trk.dominant_mode ?? 0;
+        modeCounts[mId] = (modeCounts[mId] || 0) + 1;
+        speedSum += curPt[3] || 0;
+        const col = opts.colorMode ? (OVERLAY_COLS[mId] || "#38BDF8") : "#38BDF8";
+
+        if (opts.showTrail && bestIdx > 0) {
+          const stI = Math.max(0, bestIdx - 24);
+          ctx.beginPath();
+          for (let k = stI; k <= bestIdx; k++) {
+            const px = pts[k][1] * sx, py = pts[k][2] * sy;
+            if (k === stI) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+          }
+          ctx.strokeStyle = "rgba(15,23,42,0.72)";
+          ctx.lineWidth = 4.0; ctx.lineCap = "round"; ctx.lineJoin = "round";
+          ctx.stroke();
+
+          for (let k = stI + 1; k <= bestIdx; k++) {
+            const p0 = pts[k - 1], p1 = pts[k];
+            ctx.beginPath();
+            ctx.moveTo(p0[1] * sx, p0[2] * sy);
+            ctx.lineTo(p1[1] * sx, p1[2] * sy);
+            ctx.strokeStyle = opts.colorMode ? (OVERLAY_COLS[p1[4]] || col) : "#38BDF8";
+            ctx.globalAlpha = 0.30 + 0.70 * ((k - stI) / Math.max(1, bestIdx - stI));
+            ctx.lineWidth = 2.3;
+            ctx.stroke();
+          }
+          ctx.globalAlpha = 1.0;
+        }
+
+        const cx = curPt[1] * sx, cy = curPt[2] * sy;
+        ctx.beginPath(); ctx.arc(cx, cy, 6.5, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(15,23,42,0.85)"; ctx.lineWidth = 3.4; ctx.stroke();
+        ctx.strokeStyle = col; ctx.lineWidth = 2.0; ctx.stroke();
+
+        if (opts.showLbl) {
+          const txt = `#${trk.id} ${Math.round(curPt[3])}µm/s`;
+          ctx.font = "600 10.5px -apple-system, BlinkMacSystemFont, sans-serif";
+          const tw = ctx.measureText(txt).width;
+          const lx = Math.min(cw - tw - 10, Math.max(4, cx + 8));
+          const ly = Math.max(16, cy - 7);
+          ctx.fillStyle = "rgba(15,23,42,0.76)";
+          ctx.fillRect(lx - 3, ly - 10, tw + 6, 13);
+          ctx.fillStyle = col;
+          ctx.fillText(txt, lx, ly);
+        }
+      }
+      return { activeCount, modeCounts, meanSpeed: activeCount ? Math.round(speedSum / activeCount) : 0 };
+    }
+
+    function renderVcFrame() {
+      const vc = vcState.vc;
+      if (!vc) return;
+      const hasVid = Boolean(vc.has_original_video);
+      const isHtml5 = Boolean(hasVid && vc.is_html5_video);
+      const totalF = hasVid ? Math.max(1, vc.num_frames || 1) : Math.max(1, (vc.kinematic_replay && vc.kinematic_replay.num_steps) || 1);
+      const physFps = hasVid ? (vc.physical_fps || vc.container_fps || 30) : 20;
+      const fIdx = Math.max(0, Math.min(totalF - 1, vcState.curFrame));
+      const cw = 460;
+      const aspect = hasVid ? (vc.height_px / Math.max(vc.width_px, 1)) : 0.68;
+      const ch = Math.max(240, Math.min(440, Math.round(cw * aspect)));
+
+      const opts = {
+        showTrail: document.getElementById("vcChkTrail")?.checked ?? true,
+        colorMode: document.getElementById("vcChkMode")?.checked ?? true,
+        showLbl: document.getElementById("vcChkLbl")?.checked ?? true,
+        showAnom: document.getElementById("vcChkAnom")?.checked ?? false,
+      };
+      const vidEl = document.getElementById("vcHiddenVideo");
+
+      const drawBase = (ctx) => {
+        ctx.clearRect(0, 0, cw, ch);
+        if (hasVid) {
+          if (isHtml5 && vidEl && vidEl.readyState >= 2) {
+            ctx.drawImage(vidEl, 0, 0, cw, ch);
+          } else if (!isHtml5 && vcState.fbImgs.length && vc.fallback_frame_indices) {
+            let bi = 0;
+            for (let i = 0; i < vc.fallback_frame_indices.length; i++) {
+              if (vc.fallback_frame_indices[i] <= fIdx) bi = i;
+            }
+            if (vcState.fbImgs[bi] && vcState.fbImgs[bi].complete) ctx.drawImage(vcState.fbImgs[bi], 0, 0, cw, ch);
+          } else {
+            ctx.fillStyle = "#0F172A"; ctx.fillRect(0, 0, cw, ch);
+          }
+        } else {
+          ctx.fillStyle = "#0F172A"; ctx.fillRect(0, 0, cw, ch);
+          ctx.strokeStyle = "rgba(148,163,184,0.14)"; ctx.lineWidth = 1;
+          for (let g = 1; g < 5; g++) {
+            ctx.beginPath(); ctx.moveTo((cw * g) / 5, 0); ctx.lineTo((cw * g) / 5, ch); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(0, (ch * g) / 5); ctx.lineTo(cw, (ch * g) / 5); ctx.stroke();
+          }
+          const rep = vc.kinematic_replay;
+          if (rep) {
+            const [x0, y0, x1, y1] = rep.bounds_xy_um;
+            const spX = Math.max(x1 - x0, 1e-3), spY = Math.max(y1 - y0, 1e-3);
+            for (const t of (rep.tracks || [])) {
+              let best = null;
+              for (const p of t.points) { if (p[0] <= fIdx) best = p; else break; }
+              if (best && fIdx - best[0] <= 2) {
+                const px = 20 + ((best[1] - x0) / spX) * (cw - 40);
+                const py = ch - 20 - ((best[2] - y0) / spY) * (ch - 40);
+                ctx.beginPath(); ctx.arc(px, py, 4.2, 0, Math.PI * 2);
+                ctx.fillStyle = "#E2E8F0"; ctx.fill();
+              }
+            }
+          }
+        }
+      };
+
+      const drawAi = (ctx) => {
+        if (hasVid) return drawOverlayTracks(ctx, cw, ch, vc.width_px, vc.height_px, vc.tracks, fIdx, opts, vcState.spatialMap);
+        const rep = vc.kinematic_replay;
+        if (!rep) return { activeCount: 0, modeCounts: [0, 0, 0, 0], meanSpeed: 0 };
+        const [x0, y0, x1, y1] = rep.bounds_xy_um;
+        const spX = Math.max(x1 - x0, 1e-3), spY = Math.max(y1 - y0, 1e-3);
+        const mapped = (rep.tracks || []).map(t => ({
+          id: t.id,
+          dominant_mode: t.dominant_mode,
+          points: t.points.map(p => [p[0], 20 + ((p[1] - x0) / spX) * (cw - 40), ch - 20 - ((p[2] - y0) / spY) * (ch - 40), p[3], p[4]])
+        }));
+        return drawOverlayTracks(ctx, cw, ch, cw, ch, mapped, fIdx, opts, vcState.spatialMap);
+      };
+
+      let stats = { activeCount: 0, modeCounts: [0, 0, 0, 0], meanSpeed: 0 };
+      if (vcState.viewMode === "split") {
+        const cL = document.getElementById("vcLeftCanvas"), cR = document.getElementById("vcRightCanvas");
+        if (cL && cR) {
+          if (cL.width !== cw || cL.height !== ch) { cL.width = cw; cL.height = ch; }
+          if (cR.width !== cw || cR.height !== ch) { cR.width = cw; cR.height = ch; }
+          drawBase(cL.getContext("2d"));
+          const ctxR = cR.getContext("2d");
+          drawBase(ctxR);
+          stats = drawAi(ctxR);
+        }
+      } else {
+        const cW = document.getElementById("vcWipeCanvas");
+        if (cW) {
+          if (cW.width !== cw || cW.height !== ch) { cW.width = cw; cW.height = ch; }
+          const ctxW = cW.getContext("2d");
+          drawBase(ctxW);
+          const splitX = Math.round((vcState.wipePct / 100) * cw);
+          ctxW.save(); ctxW.beginPath(); ctxW.rect(splitX, 0, cw - splitX, ch); ctxW.clip();
+          stats = drawAi(ctxW);
+          ctxW.restore();
+          ctxW.beginPath(); ctxW.moveTo(splitX, 0); ctxW.lineTo(splitX, ch);
+          ctxW.strokeStyle = "#fff"; ctxW.lineWidth = 2.2; ctxW.stroke();
+        }
+      }
+
+      const scrub = document.getElementById("vcScrubber");
+      if (scrub) scrub.value = String(fIdx);
+      const tmEl = document.getElementById("vcTimeLabel");
+      if (tmEl) tmEl.textContent = `t = ${(fIdx / Math.max(physFps, 1)).toFixed(3)} s (${fIdx + 1}/${totalF}帧)`;
+      const fLeft = document.getElementById("vcFrameBadgeL");
+      if (fLeft) fLeft.textContent = `帧 ${fIdx + 1} / ${totalF}`;
+      const fRight = document.getElementById("vcHudBadgeR");
+      if (fRight) fRight.textContent = `活跃追迹: ${stats.activeCount} 藻 · 均速 ${stats.meanSpeed} µm/s`;
+      const lgEl = document.getElementById("vcLegendCounts");
+      if (lgEl) {
+        lgEl.innerHTML = OVERLAY_NAMES.map((nm, i) =>
+          `<span style="display:inline-flex;align-items:center;gap:3px;"><span style="width:8px;height:8px;border-radius:50%;background:${OVERLAY_COLS[i]};display:inline-block;"></span>${nm}(${stats.modeCounts[i] || 0})</span>`
+        ).join(" ");
+      }
+    }
+
+    function setVcViewMode(m) {
+      vcState.viewMode = m;
+      document.getElementById("vcSplitWrap").style.display = m === "split" ? "grid" : "none";
+      document.getElementById("vcWipeWrap").style.display = m === "wipe" ? "block" : "none";
+      document.getElementById("vcBtnSplit").className = m === "split" ? "btn btn-primary" : "btn btn-outline";
+      document.getElementById("vcBtnWipe").className = m === "wipe" ? "btn btn-primary" : "btn btn-outline";
+      renderVcFrame();
+    }
+
+    function toggleVcPlay() {
+      vcState.playing = !vcState.playing;
+      const btn = document.getElementById("vcPlayBtn");
+      if (btn) btn.textContent = vcState.playing ? "⏸ 暂停对照" : "▶ 同步播放";
+      const vidEl = document.getElementById("vcHiddenVideo");
+      if (vidEl && vcState.vc?.is_html5_video) {
+        if (vcState.playing) vidEl.play().catch(() => {}); else vidEl.pause();
+      }
+    }
+
+    function setVcSpeed(rt) {
+      vcState.speedRate = rt;
+      for (const r of [0.25, 0.5, 1.0]) {
+        const b = document.getElementById("vcSpd_" + r);
+        if (b) b.className = (r === rt) ? "btn btn-primary" : "btn btn-outline";
+      }
+      const vidEl = document.getElementById("vcHiddenVideo");
+      if (vidEl) vidEl.playbackRate = rt;
+      if (!vcState.vc?.is_html5_video) startVcNonHtml5Timer();
+    }
+
+    function seekVcFrame(f) {
+      const vc = vcState.vc;
+      if (!vc) return;
+      const totalF = vc.has_original_video ? Math.max(1, vc.num_frames || 1) : Math.max(1, vc.kinematic_replay?.num_steps || 1);
+      const cl = Math.max(0, Math.min(totalF - 1, f));
+      vcState.curFrame = cl;
+      const vidEl = document.getElementById("vcHiddenVideo");
+      if (vidEl && vc.is_html5_video) {
+        vidEl.currentTime = cl / Math.max(vc.container_fps || 30, 1);
+      }
+      renderVcFrame();
+    }
+
+    function stepVcFrame(delta) {
+      vcState.playing = false;
+      const btn = document.getElementById("vcPlayBtn");
+      if (btn) btn.textContent = "▶ 同步播放";
+      const vidEl = document.getElementById("vcHiddenVideo");
+      if (vidEl) vidEl.pause();
+      const vc = vcState.vc;
+      const totalF = vc?.has_original_video ? Math.max(1, vc.num_frames || 1) : Math.max(1, vc?.kinematic_replay?.num_steps || 1);
+      seekVcFrame((vcState.curFrame + delta + totalF) % totalF);
+    }
+
+    function startVcNonHtml5Timer() {
+      if (vcState.timerId) clearInterval(vcState.timerId);
+      const vc = vcState.vc;
+      if (!vc || vc.is_html5_video) return;
+      const totalF = vc.has_original_video ? Math.max(1, vc.num_frames || 1) : Math.max(1, vc.kinematic_replay?.num_steps || 1);
+      vcState.timerId = setInterval(() => {
+        if (!vcState.playing) return;
+        vcState.curFrame = (vcState.curFrame + 1) % totalF;
+        renderVcFrame();
+      }, Math.max(25, Math.round(1000 / (20 * vcState.speedRate))));
+    }
+
+    function initVideoComparisonPlayer(res) {
+      stopVcLoops();
+      const box = document.getElementById("videoComparisonBox");
+      const vc = res.video_comparison;
+      if (!box || !vc) return;
+      vcState.vc = vc;
+      vcState.spatialMap = res.spatial_map;
+      vcState.curFrame = 0;
+      vcState.playing = true;
+      vcState.fbImgs = [];
+
+      const hasVid = Boolean(vc.has_original_video);
+      const isHtml5 = Boolean(hasVid && vc.is_html5_video);
+      const totalF = hasVid ? Math.max(1, vc.num_frames || 1) : Math.max(1, vc.kinematic_replay?.num_steps || 1);
+
+      if (hasVid && !isHtml5 && vc.fallback_frames_b64) {
+        vcState.fbImgs = vc.fallback_frames_b64.map(src => { const im = new Image(); im.src = src; return im; });
+      }
+
+      const vidDemos = (statePresets?.demo_datasets || []).filter(d => /\.(mp4|avi|mov|tif|tiff)$/i.test(d.file_path || ""));
+      const demoBtns = vidDemos.map(vd => {
+        const lbl = vd.id.includes("H10") ? "📹 10µm窄缝实拍视频 (eLife)" : (vd.id.includes("H30") ? "📹 30µm自由实拍视频 (eLife)" : "📹 4K荧光微流控视频");
+        const active = vc.video_path === vd.file_path;
+        return `<button class="btn ${active ? "btn-primary" : "btn-outline"}" style="padding:4px 8px;font-size:11px;" onclick="loadDemoById('${vd.id}')">${lbl}</button>`;
+      }).join("");
+
+      const videoTag = isHtml5
+        ? `<video id="vcHiddenVideo" src="${API_BASE}/api/video_stream?path=${encodeURIComponent(vc.video_path)}" crossorigin="anonymous" muted loop playsinline autoplay style="display:none;"></video>`
+        : "";
+
+      box.innerHTML = `
+        <div class="card" style="border:1.5px solid #93C5FD;background:#F8FAFC;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:9px;">
+            <div>
+              <div style="font-weight:700;font-size:13.5px;color:#1B4965;">
+                ${hasVid ? `🎬 原视频 vs AI 四模态运动识别同步对照（${vc.video_name} · ${vc.width_px}×${vc.height_px}）` : "🎬 原始质心观测回放 vs AI 四模态运动识别动态对照（轨迹模式）"}
+              </div>
+              <div style="font-size:11.5px;color:#475569;margin-top:2px;">
+                ${hasVid ? "左屏为无遮挡显微镜实拍原视频，右屏为帧级同步 AI 质心定位、彗星尾迹与四模态运动状态实时识别叠加" : "当前为纯轨迹文件，已生成同步双屏动态回放；点击右侧实拍视频按钮可一键查看显微镜原视频同屏对照"}
+              </div>
+            </div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">${demoBtns}</div>
+          </div>
+          ${videoTag}
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;background:#fff;padding:6px 10px;border-radius:6px;border:1px solid var(--border);margin-bottom:9px;font-size:11.5px;">
+            <div style="display:flex;gap:6px;">
+              <button id="vcBtnSplit" class="btn btn-primary" style="padding:3px 9px;font-size:11.5px;" onclick="setVcViewMode('split')">左右双屏同步对照</button>
+              <button id="vcBtnWipe" class="btn btn-outline" style="padding:3px 9px;font-size:11.5px;" onclick="setVcViewMode('wipe')">滑动分割线叠合对比</button>
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <label><input type="checkbox" id="vcChkTrail" checked onchange="renderVcFrame()"/> 动态彗星尾迹</label>
+              <label><input type="checkbox" id="vcChkMode" checked onchange="renderVcFrame()"/> 四模态着色</label>
+              <label><input type="checkbox" id="vcChkLbl" checked onchange="renderVcFrame()"/> 编号与瞬时游速</label>
+              <label><input type="checkbox" id="vcChkAnom" onchange="renderVcFrame()"/> 叠加5×5异常网格</label>
+            </div>
+            <div id="vcLegendCounts" style="display:flex;gap:8px;font-size:11px;"></div>
+          </div>
+
+          <div id="vcSplitWrap" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div style="background:#0F172A;border-radius:7px;overflow:hidden;border:1px solid #334155;">
+              <div style="padding:5px 10px;background:#1E293B;color:#E2E8F0;font-size:11.5px;font-weight:600;display:flex;justify-content:space-between;">
+                <span>${hasVid ? "左屏：原始显微镜实拍视频（无遮挡原片）" : "左屏：原始无标注微藻质心运动"}</span>
+                <span id="vcFrameBadgeL" style="color:#94A3B8;"></span>
+              </div>
+              <canvas id="vcLeftCanvas" style="width:100%;display:block;"></canvas>
+            </div>
+            <div style="background:#0F172A;border-radius:7px;overflow:hidden;border:1px solid #38BDF8;">
+              <div style="padding:5px 10px;background:#0C4A6E;color:#F0F9FF;font-size:11.5px;font-weight:600;display:flex;justify-content:space-between;">
+                <span>右屏：AI 实时质心追迹 + 四模态运动识别叠加</span>
+                <span id="vcHudBadgeR" style="color:#BAE6FD;"></span>
+              </div>
+              <canvas id="vcRightCanvas" style="width:100%;display:block;"></canvas>
+            </div>
+          </div>
+
+          <div id="vcWipeWrap" style="display:none;background:#0F172A;border-radius:7px;overflow:hidden;border:1px solid #38BDF8;max-width:680px;margin:0 auto;">
+            <div style="padding:5px 10px;background:#1E293B;color:#F8FAFC;font-size:11.5px;display:flex;justify-content:space-between;align-items:center;">
+              <span>拖动分割线核对原视频与 AI 亚像素追迹重合度</span>
+              <input type="range" min="5" max="95" value="50" style="width:160px;" oninput="vcState.wipePct=parseInt(this.value,10);renderVcFrame();" />
+            </div>
+            <canvas id="vcWipeCanvas" style="width:100%;display:block;"></canvas>
+          </div>
+
+          <div style="display:flex;align-items:center;gap:8px;margin-top:9px;background:#fff;padding:7px 10px;border-radius:6px;border:1px solid var(--border);flex-wrap:wrap;">
+            <button id="vcPlayBtn" class="btn btn-primary" style="padding:4px 11px;" onclick="toggleVcPlay()">⏸ 暂停对照</button>
+            <button class="btn btn-outline" style="padding:4px 8px;" onclick="stepVcFrame(-1)">⏮ -1帧</button>
+            <button class="btn btn-outline" style="padding:4px 8px;" onclick="stepVcFrame(1)">⏭ +1帧</button>
+            <input id="vcScrubber" type="range" min="0" max="${Math.max(0, totalF - 1)}" value="0" style="flex:1;min-width:140px;" oninput="vcState.playing=false;document.getElementById('vcPlayBtn').textContent='▶ 同步播放';const v=document.getElementById('vcHiddenVideo');if(v)v.pause();seekVcFrame(parseInt(this.value,10));" />
+            <span id="vcTimeLabel" style="font-size:11.5px;color:#334155;min-width:130px;"></span>
+            <div style="display:flex;gap:4px;">
+              <button id="vcSpd_0.25" class="btn btn-outline" style="padding:3px 7px;font-size:11px;" onclick="setVcSpeed(0.25)">0.25×</button>
+              <button id="vcSpd_0.5" class="btn btn-primary" style="padding:3px 7px;font-size:11px;" onclick="setVcSpeed(0.5)">0.5×</button>
+              <button id="vcSpd_1" class="btn btn-outline" style="padding:3px 7px;font-size:11px;" onclick="setVcSpeed(1.0)">1.0×</button>
+            </div>
+          </div>
+        </div>`;
+
+      vcState.viewMode = "split";
+      if (isHtml5) {
+        const vidEl = document.getElementById("vcHiddenVideo");
+        if (vidEl) {
+          vidEl.playbackRate = vcState.speedRate;
+          vidEl.play().catch(() => {});
+        }
+        const loop = () => {
+          const v = document.getElementById("vcHiddenVideo");
+          if (v) {
+            vcState.curFrame = Math.min(totalF - 1, Math.max(0, Math.round(v.currentTime * (vc.container_fps || 30))));
+            renderVcFrame();
+          }
+          vcState.rafId = requestAnimationFrame(loop);
+        };
+        vcState.rafId = requestAnimationFrame(loop);
+      } else {
+        renderVcFrame();
+        startVcNonHtml5Timer();
+      }
     }
 
     function renderSpatialHeatmap() {

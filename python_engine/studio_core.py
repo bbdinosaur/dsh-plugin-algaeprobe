@@ -571,9 +571,14 @@ class AlgaeProbeStudioEngine:
                 "num_tracks_extracted": vt.num_tracks,
                 "num_frames_processed": vt.num_frames_processed,
                 "native_fps": round(vt.native_fps, 2),
+                "container_fps": round(vt.container_fps, 2),
                 "resolution_px": [vt.frame_width_px, vt.frame_height_px],
+                "pixel_size_um": float(pixel_size_um),
                 "mean_speed_um_s": round(vt.mean_speed_um_s, 2),
                 "preview_png_base64": vt.preview_png_base64,
+                "_raw_frame_tracks": vt.raw_frame_tracks,
+                "_fallback_frames_b64": vt.fallback_frames_b64,
+                "_fallback_frame_indices": vt.fallback_frame_indices,
             }
         elif ext not in TRACK_EXTENSIONS:
             raise ValueError(f"Unsupported file extension '{ext}'. Upload .mp4/.avi/.tif video or .csv/.xml tracks.")
@@ -736,10 +741,110 @@ class AlgaeProbeStudioEngine:
         self._record_event("calibrate_batch", f"批次快速校准: {profile_name}", prof_record)
         return prof_record
 
+    def _score_video_frame_tracks(
+        self,
+        iface: WetLabProbeInterface,
+        video_path: Path,
+        raw_tracks: List[Dict[str, Any]],
+        container_fps: float,
+        physical_fps: float,
+        width_px: int,
+        height_px: int,
+        pixel_size_um: float,
+        num_frames: int,
+        fallback_frames_b64: Optional[List[str]] = None,
+        fallback_frame_indices: Optional[List[int]] = None,
+    ) -> Dict[str, Any]:
+        """Run neural Module 1 switching perception on frame-exact video tracks for side-by-side comparison."""
+        ext = video_path.suffix.lower()
+        is_html5 = ext in {".mp4", ".webm", ".mov"}
+        if not raw_tracks:
+            return {
+                "has_original_video": True,
+                "video_path": str(video_path),
+                "video_name": video_path.name,
+                "is_html5_video": is_html5,
+                "container_fps": round(container_fps, 3),
+                "physical_fps": round(physical_fps, 3),
+                "num_frames": int(num_frames),
+                "width_px": int(width_px),
+                "height_px": int(height_px),
+                "pixel_size_um": float(pixel_size_um),
+                "tracks": [],
+                "fallback_frames_b64": fallback_frames_b64,
+                "fallback_frame_indices": fallback_frame_indices,
+            }
+
+        n_tr = len(raw_tracks)
+        l_max = max(len(t["frames"]) for t in raw_tracks)
+        pos_t = torch.zeros((1, n_tr, l_max, 2), dtype=torch.float32)
+        tim_t = torch.zeros((1, n_tr, l_max), dtype=torch.float32)
+        msk_t = torch.zeros((1, n_tr, l_max), dtype=torch.bool)
+        tmsk_t = torch.ones((1, n_tr), dtype=torch.bool)
+
+        for i, trk in enumerate(raw_tracks):
+            L = len(trk["frames"])
+            pos_t[0, i, :L] = torch.tensor(trk["xy_um"], dtype=torch.float32)
+            tim_t[0, i, :L] = torch.tensor(trk["times_s"], dtype=torch.float32)
+            if L < l_max:
+                tim_t[0, i, L:] = float(trk["times_s"][-1]) + 0.05 * torch.arange(1, l_max - L + 1, dtype=torch.float32)
+            msk_t[0, i, :L] = True
+
+        vid_obs = TopDownObservationBatch(
+            positions=pos_t,
+            times=tim_t,
+            mask=msk_t,
+            traj_mask=tmsk_t,
+        )
+        with torch.no_grad():
+            x_kv = compute_kinematic_features(vid_obs)
+            p_vid = iface.model.perception(x_kv, mask=msk_t)
+            speeds_v = (x_kv[0, :, :, 0] * 100.0).cpu().numpy()
+            modes_v = p_vid.mode_probs[0].argmax(dim=-1).cpu().numpy()
+
+        overlay_tracks: List[Dict[str, Any]] = []
+        for i, trk in enumerate(raw_tracks):
+            L = len(trk["frames"])
+            dom_m = int(np.bincount(modes_v[i, :L], minlength=4).argmax())
+            pts_compact = [
+                [
+                    int(trk["frames"][k]),
+                    float(trk["xy_px"][k][0]),
+                    float(trk["xy_px"][k][1]),
+                    round(float(speeds_v[i, k]), 1),
+                    int(modes_v[i, k]),
+                ]
+                for k in range(L)
+            ]
+            overlay_tracks.append(
+                {
+                    "id": int(trk["track_id"]),
+                    "dominant_mode": dom_m,
+                    "points": pts_compact,
+                }
+            )
+
+        return {
+            "has_original_video": True,
+            "video_path": str(video_path),
+            "video_name": video_path.name,
+            "is_html5_video": is_html5,
+            "container_fps": round(container_fps, 3),
+            "physical_fps": round(physical_fps, 3),
+            "num_frames": int(num_frames),
+            "width_px": int(width_px),
+            "height_px": int(height_px),
+            "pixel_size_um": float(pixel_size_um),
+            "tracks": overlay_tracks,
+            "fallback_frames_b64": fallback_frames_b64,
+            "fallback_frame_indices": fallback_frame_indices,
+        }
+
     def analyze_sample(
         self,
         file_path: Path | str,
         control_file_path: Optional[Path | str] = None,
+        video_file_path: Optional[Path | str] = None,
         profile_id: Optional[str] = None,
         species_preset: str = "chlamydomonas_wt",
         fps: float = 20.0,
@@ -989,12 +1094,97 @@ class AlgaeProbeStudioEngine:
             default_m50_pg=float(preset["cargo_m50_pg"]),
         )
 
+        # Build Side-by-Side Original Video vs. AI 4-Mode Motion Comparison payload
+        vt_meta = ingest_meta.get("video_tracking")
+        raw_v_tracks = vt_meta.pop("_raw_frame_tracks", None) if isinstance(vt_meta, dict) else None
+        fb_b64 = vt_meta.pop("_fallback_frames_b64", None) if isinstance(vt_meta, dict) else None
+        fb_idx = vt_meta.pop("_fallback_frame_indices", None) if isinstance(vt_meta, dict) else None
+
+        video_comparison: Dict[str, Any]
+        if ingest_meta.get("is_video") and isinstance(vt_meta, dict) and raw_v_tracks is not None:
+            video_comparison = self._score_video_frame_tracks(
+                iface=iface,
+                video_path=Path(ingest_meta["source_file"]),
+                raw_tracks=raw_v_tracks,
+                container_fps=float(vt_meta.get("container_fps", vt_meta["native_fps"])),
+                physical_fps=float(vt_meta["native_fps"]),
+                width_px=int(vt_meta["resolution_px"][0]),
+                height_px=int(vt_meta["resolution_px"][1]),
+                pixel_size_um=float(vt_meta.get("pixel_size_um", pixel_size_um)),
+                num_frames=int(vt_meta["num_frames_processed"]),
+                fallback_frames_b64=fb_b64,
+                fallback_frame_indices=fb_idx,
+            )
+        elif video_file_path and Path(video_file_path).expanduser().exists():
+            vp_comp = Path(video_file_path).expanduser().resolve()
+            vt_comp = extract_tracks_from_video(
+                video_path=vp_comp,
+                output_csv_path=self.uploads_dir / f"{vp_comp.stem}_companion_tracks.csv",
+                pixel_size_um=float(pixel_size_um),
+                fps_override=(float(fps) if fps > 0 else None),
+                cell_diam_um=float(d_cell),
+            )
+            video_comparison = self._score_video_frame_tracks(
+                iface=iface,
+                video_path=vp_comp,
+                raw_tracks=vt_comp.raw_frame_tracks,
+                container_fps=vt_comp.container_fps,
+                physical_fps=vt_comp.native_fps,
+                width_px=vt_comp.frame_width_px,
+                height_px=vt_comp.frame_height_px,
+                pixel_size_um=float(pixel_size_um),
+                num_frames=vt_comp.num_frames_processed,
+                fallback_frames_b64=vt_comp.fallback_frames_b64,
+                fallback_frame_indices=vt_comp.fallback_frame_indices,
+            )
+        else:
+            # Synchronized dual-canvas kinematic trajectory replay for CSV/XML files without raw video
+            sp_np = (x_kin[..., 0] * 100.0).cpu().numpy()
+            md_np = mp_np.argmax(axis=-1)
+            replay_tracks: List[Dict[str, Any]] = []
+            max_step_rep = 0
+            for b_i in range(pos_np.shape[0]):
+                for n_i in range(pos_np.shape[1]):
+                    if not tmsk_np[b_i, n_i] or len(replay_tracks) >= 36:
+                        continue
+                    vi = np.where(msk_np[b_i, n_i])[0]
+                    if len(vi) < 4:
+                        continue
+                    max_step_rep = max(max_step_rep, int(vi[-1]) + 1)
+                    dom_m = int(mp_np[b_i, n_i, vi].mean(axis=0).argmax())
+                    replay_tracks.append(
+                        {
+                            "id": len(replay_tracks) + 1,
+                            "dominant_mode": dom_m,
+                            "points": [
+                                [
+                                    int(k),
+                                    round(float(pos_np[b_i, n_i, k, 0]), 2),
+                                    round(float(pos_np[b_i, n_i, k, 1]), 2),
+                                    round(float(sp_np[b_i, n_i, k]), 1),
+                                    int(md_np[b_i, n_i, k]),
+                                ]
+                                for k in vi
+                            ],
+                        }
+                    )
+            video_comparison = {
+                "has_original_video": False,
+                "kinematic_replay": {
+                    "bounds_xy_um": [round(float(b), 1) for b in bounds],
+                    "num_steps": max(max_step_rep, 1),
+                    "dt_s": 0.05,
+                    "tracks": replay_tracks,
+                },
+            }
+
         result = {
             "ingest": ingest_meta,
             "species_preset": species_preset,
             "cell_diam_um": round(d_cell, 2),
             "cargo_mapping": cargo_info,
             "reference_anchor": anchor_summary,
+            "video_comparison": video_comparison,
             "kinematics_summary": {
                 "mean_speed_um_s": round(float(np.mean(speeds_all)) if len(speeds_all) > 0 else 0.0, 2),
                 "std_speed_um_s": round(float(np.std(speeds_all)) if len(speeds_all) > 0 else 0.0, 2),

@@ -94,6 +94,20 @@ def test_studio_engine_full_workflow_and_fastapi(tmp_path: Path) -> None:
         assert 330.0 <= b_env["chamber_minor_um"]["mean"] <= 410.0
         assert 2.0 <= b_env["flow_shear_s_inv"]["mean"] <= 3.0
 
+    # 1c. Verify Video Side-by-Side Comparison payload + HTTP 206 byte-range video_stream
+    vid_path = _make_synthetic_microscopy_avi(tmp_path / "compare_swimmers.avi", n_frames=28)
+    vid_an = client.post(
+        "/api/analyze",
+        json={"file_path": str(vid_path), "pixel_size_um": 0.65, "fps": 20.0},
+    ).json()
+    vc = vid_an["video_comparison"]
+    assert vc["has_original_video"] is True
+    assert len(vc["tracks"]) >= 5
+    assert vc["fallback_frames_b64"] is not None and len(vc["fallback_frames_b64"]) >= 10
+    stream_res = client.get("/api/video_stream", params={"path": str(vid_path)}, headers={"Range": "bytes=0-511"})
+    assert stream_res.status_code == 206
+    assert len(stream_res.content) == 512
+
     # 2. Unanchored vs Control-Anchored Probing + 5x5 Spatial Anomaly Map
     d_haema = demos[1]
     unanch = client.post(
