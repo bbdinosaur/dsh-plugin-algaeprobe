@@ -248,6 +248,7 @@ class AlgaeProbeStudioEngine:
             if storage_dir is not None
             else Path.home() / ".algaeprobe"
         )
+        self.repo_demo_dir = Path(__file__).resolve().parent.parent / "demo_data"
         self.profiles_dir = self.storage_dir / "profiles"
         self.uploads_dir = self.storage_dir / "uploads"
         self.reports_dir = self.storage_dir / "reports"
@@ -368,6 +369,18 @@ class AlgaeProbeStudioEngine:
             stall_zone_x=30.0,
         )
 
+        # Also materialize Haematococcus 20 um biophysical sandbox folder inside repo demo_data/ if present
+        if self.repo_demo_dir.exists():
+            h_box = self.repo_demo_dir / "haematococcus_sandbox"
+            h_box.mkdir(parents=True, exist_ok=True)
+            h_ctrl = h_box / "00_haematococcus_control_22C.csv"
+            h_step = h_box / "01_haematococcus_step_chip_right_stall.csv"
+            h_load = h_box / "02_haematococcus_loaded_60pg_slide.csv"
+            if not (h_ctrl.exists() and h_step.exists() and h_load.exists()):
+                _write_sim_csv(h_ctrl, n_tracks=16, n_frames=100, fps=20.0, v_mean=58.0, drift_x=0.0, box_w=900.0, box_l=900.0)
+                _write_sim_csv(h_step, n_tracks=16, n_frames=100, fps=20.0, v_mean=56.0, drift_x=0.0, box_w=180.0, box_l=240.0, stall_zone_x=30.0)
+                _write_sim_csv(h_load, n_tracks=16, n_frames=100, fps=20.0, v_mean=34.0, drift_x=0.0, box_w=900.0, box_l=900.0)
+
     def list_presets_and_profiles(self) -> Dict[str, Any]:
         saved_profiles: List[Dict[str, Any]] = []
         for jf in sorted(self.profiles_dir.glob("*.json")):
@@ -375,25 +388,141 @@ class AlgaeProbeStudioEngine:
                 saved_profiles.append(json.loads(jf.read_text(encoding="utf-8")))
             except Exception:
                 continue
-        demos = [
+
+        rd = self.repo_demo_dir
+        demos: List[Dict[str, Any]] = []
+
+        # Index 0: Real Barry 2015 Poiseuille microfluidic shear channel (or synthetic fallback)
+        barry_in = rd / "real_microfluidics_csv" / "barry2015_jrsi_channel_W370_shear2p5.csv"
+        barry_no = rd / "real_microfluidics_csv" / "barry2015_jrsi_noflow_control.csv"
+        if barry_in.exists():
+            demos.append(
+                {
+                    "id": "real_barry2015_shear",
+                    "label": "[实测 CSV · JRSI 2015] 莱茵衣藻 370 µm 微流控剪切流道 (真值 W=370µm, γ̇=2.5 s⁻¹)",
+                    "file_path": str(barry_in),
+                    "control_file_path": str(barry_no) if barry_no.exists() else "",
+                    "species_preset": "chlamydomonas_wt",
+                    "fps": 15.0,
+                    "pixel_size_um": 1.0,
+                }
+            )
+        else:
+            demos.append(
+                {
+                    "id": "demo_chlamydomonas_shear",
+                    "label": "示例 1：莱茵衣藻 370 µm 微流控剪切流道 (CSV)",
+                    "file_path": str(self.demo_dir / "demo_chlamydomonas_shear_channel.csv"),
+                    "species_preset": "chlamydomonas_wt",
+                    "fps": 20.0,
+                    "pixel_size_um": 1.0,
+                }
+            )
+
+        # Index 1: Haematococcus pluvialis 20 um step-chip spatial anomaly + control sandbox
+        h_box = rd / "haematococcus_sandbox"
+        h_step = h_box / "01_haematococcus_step_chip_right_stall.csv"
+        h_ctrl = h_box / "00_haematococcus_control_22C.csv"
+        demos.append(
             {
-                "id": "demo_chlamydomonas_shear",
-                "label": "示例 1：莱茵衣藻 370 µm 微流控剪切流道 (CSV)",
-                "file_path": str(self.demo_dir / "demo_chlamydomonas_shear_channel.csv"),
+                "id": "sandbox_haematococcus_shelf",
+                "label": "[雨生红球藻沙盒 · 20 µm] 局部受限台阶芯片右侧卡死定位 + 同批室温对照 (CSV)",
+                "file_path": str(h_step if h_step.exists() else (self.demo_dir / "demo_haematococcus_constricted_chip.csv")),
+                "control_file_path": str(h_ctrl if h_ctrl.exists() else (self.demo_dir / "demo_haematococcus_control_22C.csv")),
+                "species_preset": "haematococcus_motile",
+                "fps": 20.0,
+                "pixel_size_um": 1.0,
+            }
+        )
+
+        # Real open-access microscopy videos & published trajectory datasets in demo_data/
+        extra_candidates = [
+            {
+                "id": "real_video_zhang2026_microfluidic",
+                "label": "[实拍视频 MP4 · ScienceDB 2026] 微流控通道荧光微藻流动游动视频 (30 fps 自动追迹)",
+                "path": rd / "videos" / "zhang2026_microfluidic_fluorescence_30fps.mp4",
+                "ctrl": None,
+                "species_preset": "chlamydomonas_wt",
+                "fps": 30.0,
+                "pixel_size_um": 0.22,
+            },
+            {
+                "id": "real_video_mondal2021_H10_squeezed",
+                "label": "[实拍视频 MP4 · eLife 2021] 10 µm 窄缝强挤压受阻实拍显微视频 (真值 H=10 µm)",
+                "path": rd / "videos" / "mondal2021_elife_squeezed_H10um.mp4",
+                "ctrl": None,
+                "species_preset": "chlamydomonas_wt",
+                "fps": 250.0,
+                "pixel_size_um": 0.12,
+            },
+            {
+                "id": "real_video_mondal2021_H30_free",
+                "label": "[实拍视频 MP4 · eLife 2021] 30 µm 微腔自由高速游动实拍显微视频 (真值 H=30 µm)",
+                "path": rd / "videos" / "mondal2021_elife_free_H30um.mp4",
+                "ctrl": None,
+                "species_preset": "chlamydomonas_wt",
+                "fps": 100.0,
+                "pixel_size_um": 0.85,
+            },
+            {
+                "id": "real_xml_bosc2026_trackmate",
+                "label": "[实测 XML · Zenodo 2026] Fiji TrackMate 原生导出莱茵衣藻轨迹 (.xml, 10 fps)",
+                "path": rd / "trackmate_xml" / "bosc2026_chlamydomonas_trackmate.xml",
+                "ctrl": None,
+                "species_preset": "chlamydomonas_wt",
+                "fps": 10.0,
+                "pixel_size_um": 1.5625,
+            },
+            {
+                "id": "real_csv_mondal2021_H10",
+                "label": "[实测 CSV · eLife 2021] 平行板窄缝受限标定轨迹 (真值 H=10.0 µm)",
+                "path": rd / "real_microfluidics_csv" / "mondal2021_H10um_tight_squeeze.csv",
+                "ctrl": None,
+                "species_preset": "chlamydomonas_wt",
+                "fps": 500.0,
+                "pixel_size_um": 1.0,
+            },
+            {
+                "id": "real_csv_mondal2021_H30",
+                "label": "[实测 CSV · eLife 2021] 平行板自由游动标定轨迹 (真值 H=30.0 µm)",
+                "path": rd / "real_microfluidics_csv" / "mondal2021_H30um_free_chamber.csv",
+                "ctrl": None,
+                "species_preset": "chlamydomonas_wt",
+                "fps": 100.0,
+                "pixel_size_um": 1.0,
+            },
+            {
+                "id": "real_csv_cammann2021_ellipse",
+                "label": "[实测 CSV · PNAS 2021] 封闭椭圆微流控腔室碰壁滑行轨迹 (真值 315×126 µm)",
+                "path": rd / "real_microfluidics_csv" / "cammann2021_pnas_ellipse_315x126um.csv",
+                "ctrl": None,
+                "species_preset": "chlamydomonas_wt",
+                "fps": 24.0,
+                "pixel_size_um": 1.0,
+            },
+            {
+                "id": "real_csv_meier2022_heatshock",
+                "label": "[实测 CSV · Func.Ecol. 2022] 37.5°C 急性热休克 + 同批 25°C 对照锚定测温",
+                "path": rd / "batch_thermal_experiment" / "03_sample_heatshock_37p5C.csv",
+                "ctrl": rd / "batch_thermal_experiment" / "00_control_25C_room_temp.csv",
                 "species_preset": "chlamydomonas_wt",
                 "fps": 20.0,
                 "pixel_size_um": 1.0,
             },
-            {
-                "id": "demo_haematococcus_shelf",
-                "label": "示例 2：雨生红球藻局部受限台阶芯片 + 同批室温对照 (CSV)",
-                "file_path": str(self.demo_dir / "demo_haematococcus_constricted_chip.csv"),
-                "control_file_path": str(self.demo_dir / "demo_haematococcus_control_22C.csv"),
-                "species_preset": "haematococcus_motile",
-                "fps": 20.0,
-                "pixel_size_um": 1.0,
-            },
         ]
+        for item in extra_candidates:
+            if item["path"].exists():
+                demos.append(
+                    {
+                        "id": item["id"],
+                        "label": item["label"],
+                        "file_path": str(item["path"]),
+                        "control_file_path": str(item["ctrl"]) if (item["ctrl"] and item["ctrl"].exists()) else "",
+                        "species_preset": item["species_preset"],
+                        "fps": item["fps"],
+                        "pixel_size_um": item["pixel_size_um"],
+                    }
+                )
         return {
             "species_presets": list(SPECIES_PRESETS.values()),
             "saved_profiles": saved_profiles,

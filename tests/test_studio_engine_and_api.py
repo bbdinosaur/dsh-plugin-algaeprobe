@@ -75,7 +75,24 @@ def test_studio_engine_full_workflow_and_fastapi(tmp_path: Path) -> None:
 
     presets = client.get("/api/presets").json()
     demos = presets["demo_datasets"]
-    assert len(demos) >= 2
+    assert len(demos) >= 8
+
+    # 1b. Verify real published open-access dataset inversion (Barry 2015 JRSI W=370 um, shear=2.5 s^-1)
+    d_barry = demos[0]
+    if d_barry["id"] == "real_barry2015_shear":
+        barry_res = client.post(
+            "/api/analyze",
+            json={
+                "file_path": d_barry["file_path"],
+                "species_preset": d_barry["species_preset"],
+                "fps": d_barry["fps"],
+                "pixel_size_um": d_barry["pixel_size_um"],
+            },
+        ).json()
+        b_env = {r["key"]: r for r in barry_res["environment_probing"]}
+        assert b_env["chamber_major_um"]["in_scope"] is False  # Open straight channel!
+        assert 330.0 <= b_env["chamber_minor_um"]["mean"] <= 410.0
+        assert 2.0 <= b_env["flow_shear_s_inv"]["mean"] <= 3.0
 
     # 2. Unanchored vs Control-Anchored Probing + 5x5 Spatial Anomaly Map
     d_haema = demos[1]

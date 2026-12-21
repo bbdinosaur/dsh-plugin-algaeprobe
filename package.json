@@ -18,6 +18,7 @@
     "lib",
     "python_engine",
     "standalone",
+    "demo_data",
     "scripts",
     "cordis.patch.yml",
     "SKILL.md",

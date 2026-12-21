@@ -224,9 +224,12 @@
         <div class="section-title">
           <span>1. 导入显微镜视频或轨迹文件</span>
         </div>
-        <div class="row2" style="margin-bottom:8px;">
-          <button class="btn btn-outline" onclick="loadDemo(0)" style="font-size:11.5px;">示例: 衣藻剪切流道</button>
-          <button class="btn btn-outline" onclick="loadDemo(1)" style="font-size:11.5px;">示例: 雨生红球藻受限</button>
+        <div class="field" style="margin-bottom:8px;">
+          <label>内置实测显微视频 / 顶刊实验 / 雨生红球藻演示集（10 组一键切换）</label>
+          <div style="display:flex;gap:6px;">
+            <select id="demoSelect" onchange="loadDemo(parseInt(this.value, 10))" style="flex:1;font-size:11.5px;"></select>
+            <button class="btn btn-outline" onclick="loadDemo(parseInt(document.getElementById('demoSelect').value || '0', 10))" style="font-size:11.5px;white-space:nowrap;padding:6px 10px;">▶ 加载示例</button>
+          </div>
         </div>
         <div class="dropzone" onclick="document.getElementById('mainFileInput').click()">
           <div id="mainFileLabel"><strong>点击上传</strong> 或拖入视频 (.mp4/.avi/.tif) 或标准轨迹 (.csv/.xml)</div>
@@ -459,6 +462,19 @@
           sel.appendChild(opt);
         }
         if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+
+        const dSel = document.getElementById("demoSelect");
+        if (dSel && info.demo_datasets) {
+          const curD = dSel.value;
+          dSel.innerHTML = "";
+          info.demo_datasets.forEach((d, idx) => {
+            const opt = document.createElement("option");
+            opt.value = String(idx);
+            opt.textContent = d.label;
+            dSel.appendChild(opt);
+          });
+          if (curD && [...dSel.options].some(o => o.value === curD)) dSel.value = curD;
+        }
 
         const hBox = document.getElementById("historyBox");
         if (info.recent_events && info.recent_events.length > 0) {
