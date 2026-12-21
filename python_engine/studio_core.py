@@ -439,7 +439,7 @@ class AlgaeProbeStudioEngine:
         extra_candidates = [
             {
                 "id": "real_video_zhang2026_microfluidic",
-                "label": "[实拍视频 MP4 · ScienceDB 2026] 微流控通道荧光微藻流动游动视频 (30 fps 自动追迹)",
+                "label": "[实拍视频 MP4 · ScienceDB 2026] 4K微流控荧光流道多藻游动与底壁黏附识别 (30 fps)",
                 "path": rd / "videos" / "zhang2026_microfluidic_fluorescence_30fps.mp4",
                 "ctrl": None,
                 "species_preset": "chlamydomonas_wt",
@@ -448,21 +448,21 @@ class AlgaeProbeStudioEngine:
             },
             {
                 "id": "real_video_mondal2021_H10_squeezed",
-                "label": "[实拍视频 MP4 · eLife 2021] 10 µm 窄缝强挤压受阻实拍显微视频 (真值 H=10 µm)",
+                "label": "[实拍视频 MP4 · eLife 2021] 10 µm 窄缝单藻失步摇摆推进高速显微视频 (500 fps, H=10 µm)",
                 "path": rd / "videos" / "mondal2021_elife_squeezed_H10um.mp4",
                 "ctrl": None,
                 "species_preset": "chlamydomonas_wt",
-                "fps": 250.0,
-                "pixel_size_um": 0.12,
+                "fps": 500.0,
+                "pixel_size_um": 0.135,
             },
             {
                 "id": "real_video_mondal2021_H30_free",
-                "label": "[实拍视频 MP4 · eLife 2021] 30 µm 微腔自由高速游动实拍显微视频 (真值 H=30 µm)",
+                "label": "[实拍视频 MP4 · eLife 2021] 10 µm 窄缝单藻同步划水受阻停滞高速视频 (500 fps, H=10 µm)",
                 "path": rd / "videos" / "mondal2021_elife_free_H30um.mp4",
                 "ctrl": None,
                 "species_preset": "chlamydomonas_wt",
-                "fps": 100.0,
-                "pixel_size_um": 0.85,
+                "fps": 500.0,
+                "pixel_size_um": 0.135,
             },
             {
                 "id": "real_xml_bosc2026_trackmate",
@@ -575,6 +575,7 @@ class AlgaeProbeStudioEngine:
                 "resolution_px": [vt.frame_width_px, vt.frame_height_px],
                 "pixel_size_um": float(pixel_size_um),
                 "mean_speed_um_s": round(vt.mean_speed_um_s, 2),
+                "recommended_brightness_gain": float(vt.recommended_brightness_gain),
                 "preview_png_base64": vt.preview_png_base64,
                 "_raw_frame_tracks": vt.raw_frame_tracks,
                 "_fallback_frames_b64": vt.fallback_frames_b64,
@@ -752,6 +753,7 @@ class AlgaeProbeStudioEngine:
         height_px: int,
         pixel_size_um: float,
         num_frames: int,
+        recommended_brightness_gain: float = 1.0,
         fallback_frames_b64: Optional[List[str]] = None,
         fallback_frame_indices: Optional[List[int]] = None,
     ) -> Dict[str, Any]:
@@ -770,6 +772,7 @@ class AlgaeProbeStudioEngine:
                 "width_px": int(width_px),
                 "height_px": int(height_px),
                 "pixel_size_um": float(pixel_size_um),
+                "recommended_brightness_gain": float(recommended_brightness_gain),
                 "tracks": [],
                 "fallback_frames_b64": fallback_frames_b64,
                 "fallback_frame_indices": fallback_frame_indices,
@@ -819,6 +822,7 @@ class AlgaeProbeStudioEngine:
             overlay_tracks.append(
                 {
                     "id": int(trk["track_id"]),
+                    "radius_px": float(trk.get("radius_px", 10.0)),
                     "dominant_mode": dom_m,
                     "points": pts_compact,
                 }
@@ -835,6 +839,7 @@ class AlgaeProbeStudioEngine:
             "width_px": int(width_px),
             "height_px": int(height_px),
             "pixel_size_um": float(pixel_size_um),
+            "recommended_brightness_gain": float(recommended_brightness_gain),
             "tracks": overlay_tracks,
             "fallback_frames_b64": fallback_frames_b64,
             "fallback_frame_indices": fallback_frame_indices,
@@ -1112,6 +1117,7 @@ class AlgaeProbeStudioEngine:
                 height_px=int(vt_meta["resolution_px"][1]),
                 pixel_size_um=float(vt_meta.get("pixel_size_um", pixel_size_um)),
                 num_frames=int(vt_meta["num_frames_processed"]),
+                recommended_brightness_gain=float(vt_meta.get("recommended_brightness_gain", 1.0)),
                 fallback_frames_b64=fb_b64,
                 fallback_frame_indices=fb_idx,
             )
@@ -1134,6 +1140,7 @@ class AlgaeProbeStudioEngine:
                 height_px=vt_comp.frame_height_px,
                 pixel_size_um=float(pixel_size_um),
                 num_frames=vt_comp.num_frames_processed,
+                recommended_brightness_gain=vt_comp.recommended_brightness_gain,
                 fallback_frames_b64=vt_comp.fallback_frames_b64,
                 fallback_frame_indices=vt_comp.fallback_frame_indices,
             )

@@ -778,18 +778,23 @@
         }
 
         const cx = curPt[1] * sx, cy = curPt[2] * sy;
-        ctx.beginPath(); ctx.arc(cx, cy, 6.5, 0, Math.PI * 2);
-        ctx.strokeStyle = "rgba(15,23,42,0.85)"; ctx.lineWidth = 3.4; ctx.stroke();
-        ctx.strokeStyle = col; ctx.lineWidth = 2.0; ctx.stroke();
+        const rDraw = Math.max(6.5, Math.min(75, (trk.radius_px || 10) * ((sx + sy) * 0.5)));
+        ctx.beginPath(); ctx.arc(cx, cy, rDraw, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(15,23,42,0.85)"; ctx.lineWidth = 3.8; ctx.stroke();
+        ctx.strokeStyle = col; ctx.lineWidth = 2.2; ctx.stroke();
+        ctx.beginPath(); ctx.arc(cx, cy, 2.4, 0, Math.PI * 2);
+        ctx.fillStyle = col; ctx.fill();
 
         if (opts.showLbl) {
-          const txt = `#${trk.id} ${Math.round(curPt[3])}µm/s`;
+          const mShort = OVERLAY_NAMES[mId] || "直行";
+          const txt = `#${trk.id} ${mShort} ${Math.round(curPt[3])}µm/s`;
           ctx.font = "600 10.5px -apple-system, BlinkMacSystemFont, sans-serif";
           const tw = ctx.measureText(txt).width;
-          const lx = Math.min(cw - tw - 10, Math.max(4, cx + 8));
-          const ly = Math.max(16, cy - 7);
-          ctx.fillStyle = "rgba(15,23,42,0.76)";
-          ctx.fillRect(lx - 3, ly - 10, tw + 6, 13);
+          const prefX = cx + rDraw + 6;
+          const lx = prefX + tw + 8 <= cw ? prefX : Math.max(4, cx - rDraw - tw - 8);
+          const ly = Math.min(ch - 8, Math.max(16, cy + 4));
+          ctx.fillStyle = "rgba(15,23,42,0.80)";
+          ctx.fillRect(lx - 3, ly - 10, tw + 6, 14);
           ctx.fillStyle = col;
           ctx.fillText(txt, lx, ly);
         }
@@ -814,14 +819,18 @@
         colorMode: document.getElementById("vcChkMode")?.checked ?? true,
         showLbl: document.getElementById("vcChkLbl")?.checked ?? true,
         showAnom: document.getElementById("vcChkAnom")?.checked ?? false,
+        boostFluo: document.getElementById("vcChkBoost")?.checked ?? false,
       };
+      const recGain = Number(vc.recommended_brightness_gain || 1.0);
       const vidEl = document.getElementById("vcHiddenVideo");
 
       const drawBase = (ctx) => {
         ctx.clearRect(0, 0, cw, ch);
         if (hasVid) {
           if (isHtml5 && vidEl && vidEl.readyState >= 2) {
+            if (opts.boostFluo) ctx.filter = `brightness(${Math.max(2.2, recGain)}) contrast(1.22)`;
             ctx.drawImage(vidEl, 0, 0, cw, ch);
+            ctx.filter = "none";
           } else if (!isHtml5 && vcState.fbImgs.length && vc.fallback_frame_indices) {
             let bi = 0;
             for (let i = 0; i < vc.fallback_frame_indices.length; i++) {
@@ -878,7 +887,8 @@
           if (cR.width !== cw || cR.height !== ch) { cR.width = cw; cR.height = ch; }
           drawBase(cL.getContext("2d"));
           const ctxR = cR.getContext("2d");
-          drawBase(ctxR);
+          ctxR.clearRect(0, 0, cw, ch);
+          ctxR.drawImage(cL, 0, 0);
           stats = drawAi(ctxR);
         }
       } else {
@@ -999,10 +1009,11 @@
 
       const vidDemos = (statePresets?.demo_datasets || []).filter(d => /\.(mp4|avi|mov|tif|tiff)$/i.test(d.file_path || ""));
       const demoBtns = vidDemos.map(vd => {
-        const lbl = vd.id.includes("H10") ? "📹 10µm窄缝实拍视频 (eLife)" : (vd.id.includes("H30") ? "📹 30µm自由实拍视频 (eLife)" : "📹 4K荧光微流控视频");
+        const lbl = vd.id.includes("H10") ? "📹 10µm窄缝摇摆推进 (eLife)" : (vd.id.includes("H30") ? "📹 10µm窄缝受阻停滞 (eLife)" : "📹 4K荧光微流控流道");
         const active = vc.video_path === vd.file_path;
         return `<button class="btn ${active ? "btn-primary" : "btn-outline"}" style="padding:4px 8px;font-size:11px;" onclick="loadDemoById('${vd.id}')">${lbl}</button>`;
       }).join("");
+      const autoBoost = Number(vc.recommended_brightness_gain || 1.0) > 1.25;
 
       const videoTag = isHtml5
         ? `<video id="vcHiddenVideo" src="${API_BASE}/api/video_stream?path=${encodeURIComponent(vc.video_path)}" crossorigin="anonymous" muted loop playsinline autoplay style="display:none;"></video>`
@@ -1032,6 +1043,7 @@
               <label><input type="checkbox" id="vcChkMode" checked onchange="renderVcFrame()"/> 四模态着色</label>
               <label><input type="checkbox" id="vcChkLbl" checked onchange="renderVcFrame()"/> 编号与瞬时游速</label>
               <label><input type="checkbox" id="vcChkAnom" onchange="renderVcFrame()"/> 叠加5×5异常网格</label>
+              ${hasVid ? `<label><input type="checkbox" id="vcChkBoost" ${autoBoost ? "checked" : ""} onchange="renderVcFrame()"/> 🔆 暗场增亮</label>` : ""}
             </div>
             <div id="vcLegendCounts" style="display:flex;gap:8px;font-size:11px;"></div>
           </div>

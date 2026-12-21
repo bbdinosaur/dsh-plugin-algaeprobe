@@ -1,13 +1,17 @@
 """
 Lightweight CPU-friendly microscopy video & TIFF stack auto-tracker for wet-lab laptops.
 
-Key laptop optimizations:
-  1. Auto-downscales high-resolution frames (> max_proc_dim, default 720 px) during image
-     segmentation, scaling sub-pixel centroids back to true physical micrometers (`pixel_size_um`).
-  2. Uses temporal median background subtraction (estimated over <= 32 evenly spaced frames) +
-     connected-component intensity-weighted centroids (no GPU vision model required).
-  3. Constant-velocity predictive nearest-neighbor / greedy-Hungarian linking with gap-bridging,
-     exporting standard TrackMate-compatible CSV and an optional PNG preview overlay.
+Key biophysical & computer-vision features:
+  1. Max-RGB fluorescence channel extraction for dark-field chlorophyll autofluorescence videos
+     (preserving 3.3x red-channel SNR that standard BGR2GRAY discards) + automatic brightness-gain hint.
+  2. Automatic burned-in HUD text / timestamp / scale-bar exclusion mask (`176 ms`, `10 µm`, etc.)
+     so digital corner characters flipping frame-to-frame never spawn false microalgae detections.
+  3. Two-stage Hybrid Spatial-Body + Temporal-LifeGate segmentation:
+     - Temporal percentile range gates out immobile glass dust, scratches, and static PDMS walls;
+     - Local spatial background subtraction segments the COMPLETE cell body (preventing temporal-median
+       hollow-out on trapped/squeezed/slowly-wobbling cells) and measures true cell radius in pixels.
+  4. Anti-aliased Gaussian trajectory smoothing (`sigma_t ~ 25 ms`) before velocity differentiation
+     so high-speed (100-500 fps) recordings never inflate sub-pixel shot noise into fake swimming speed.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
+from scipy.ndimage import gaussian_filter1d
 
 
 @dataclass
@@ -39,8 +44,31 @@ class ExtractedVideoTracks:
     preview_png_base64: Optional[str]
     tracks_preview: List[Dict[str, Any]]
     raw_frame_tracks: List[Dict[str, Any]]
+    recommended_brightness_gain: float = 1.0
     fallback_frames_b64: Optional[List[str]] = None
     fallback_frame_indices: Optional[List[int]] = None
+
+
+def _frame_to_signal_gray(img_bgr_or_gray: np.ndarray) -> np.ndarray:
+    """
+    Convert BGR/Gray frame to 8-bit intensity while preserving red chlorophyll fluorescence:
+    on dark-field frames (median < 32), use max(R, G, B) instead of luminance 0.299*R.
+    """
+    import cv2
+
+    if img_bgr_or_gray.ndim != 3:
+        gray = img_bgr_or_gray
+    else:
+        # Sample coarse median quickly
+        coarse_med = float(np.median(img_bgr_or_gray[::8, ::8]))
+        if coarse_med < 32.0:
+            gray = np.max(img_bgr_or_gray, axis=2)
+        else:
+            gray = cv2.cvtColor(img_bgr_or_gray, cv2.COLOR_BGR2GRAY)
+    if gray.dtype != np.uint8:
+        g_min, g_max = float(gray.min()), float(gray.max())
+        gray = ((gray.astype(np.float32) - g_min) / max(g_max - g_min, 1e-5) * 255.0).astype(np.uint8)
+    return gray
 
 
 def _load_video_frames_gray(
@@ -49,8 +77,8 @@ def _load_video_frames_gray(
     max_proc_dim: int = 720,
 ) -> Tuple[np.ndarray, float, int, int, float, Optional[np.ndarray]]:
     """
-    Read grayscale frames from .mp4/.avi/.mov/.webm or multi-page .tif/.tiff.
-    Returns (frames_gray [F, H_p, W_p], fps, orig_W, orig_H, scale_factor, first_rgb_proc).
+    Read grayscale signal frames from .mp4/.avi/.mov/.webm or multi-page .tif/.tiff.
+    Returns (frames_gray [F, H_p, W_p], container_fps, orig_W, orig_H, scale_factor, first_bgr_proc).
     """
     suffix = video_path.suffix.lower()
     try:
@@ -85,11 +113,7 @@ def _load_video_frames_gray(
                 img_s = img
             if idx == 0:
                 first_bgr = img_s if img_s.ndim == 3 else cv2.cvtColor(img_s, cv2.COLOR_GRAY2BGR)
-            gray = cv2.cvtColor(img_s, cv2.COLOR_BGR2GRAY) if img_s.ndim == 3 else img_s
-            if gray.dtype != np.uint8:
-                g_min, g_max = float(gray.min()), float(gray.max())
-                gray = ((gray.astype(np.float32) - g_min) / max(g_max - g_min, 1e-5) * 255.0).astype(np.uint8)
-            frames_gray.append(gray)
+            frames_gray.append(_frame_to_signal_gray(img_s))
     else:
         cap = cv2.VideoCapture(str(video_path))
         if not cap.isOpened():
@@ -116,8 +140,7 @@ def _load_video_frames_gray(
                     frame_s = frame
                 if idx == 0:
                     first_bgr = frame_s.copy()
-                gray = cv2.cvtColor(frame_s, cv2.COLOR_BGR2GRAY) if frame_s.ndim == 3 else frame_s
-                frames_gray.append(gray)
+                frames_gray.append(_frame_to_signal_gray(frame_s))
                 idx += 1
         finally:
             cap.release()
@@ -126,6 +149,57 @@ def _load_video_frames_gray(
         raise ValueError(f"Video {video_path.name} contains fewer than 4 readable frames ({len(frames_gray)}).")
 
     return np.stack(frames_gray, axis=0), fps, orig_w, orig_h, scale, first_bgr
+
+
+def _build_hud_exclusion_mask(frames_sample: np.ndarray) -> np.ndarray:
+    """
+    Detect burned-in digital HUD overlays (timestamps like '176 ms', scale bars like '10 µm')
+    near top/bottom margins so changing timestamp digits never trigger false cell detections.
+    Returns bool mask [H_p, W_p] where True = HUD overlay pixel to exclude.
+    """
+    import cv2
+
+    _, h_p, w_p = frames_sample.shape
+    hud_mask = np.zeros((h_p, w_p), dtype=bool)
+    global_med = float(np.median(frames_sample))
+    # Only brightfield / gray-background videos have clipped pure-white/black HUD text overlays
+    # (or dark-field videos with pure-255 crisp thin strokes in top/bottom 16% margins)
+    p98 = np.percentile(frames_sample, 98, axis=0).astype(np.uint8)
+    p02 = np.percentile(frames_sample, 2, axis=0).astype(np.uint8)
+
+    k_tophat = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
+    thin_bright = cv2.morphologyEx(p98, cv2.MORPH_TOPHAT, k_tophat)
+    thin_dark = cv2.morphologyEx(255 - p02, cv2.MORPH_TOPHAT, k_tophat)
+
+    # Clipped digital white text strokes (e.g. '176 ms', '10 µm') or pure-black text strokes
+    cand_strokes = ((p98 >= 242) & (thin_bright >= 48)) | (
+        (global_med > 170.0) & (p02 <= 12) & (thin_dark >= 48)
+    )
+
+    margin_mask = np.zeros((h_p, w_p), dtype=bool)
+    top_h = max(18, int(round(0.16 * h_p)))
+    bot_h = max(20, int(round(0.19 * h_p)))
+    margin_mask[:top_h, :] = True
+    margin_mask[h_p - bot_h :, :] = True
+
+    hud_raw = (cand_strokes & margin_mask).astype(np.uint8) * 255
+    if np.any(hud_raw):
+        # Connect neighboring characters in a word ('176 ms') and dilate safety halo
+        k_close = cv2.getStructuringElement(cv2.MORPH_RECT, (19, 9))
+        k_dil = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))
+        hud_closed = cv2.morphologyEx(hud_raw, cv2.MORPH_CLOSE, k_close)
+        n_cc, cc_lbl, cc_stats, _ = cv2.connectedComponentsWithStats(hud_closed, connectivity=8)
+        valid_hud = np.zeros((h_p, w_p), dtype=np.uint8)
+        for idx_c in range(1, n_cc):
+            area_c = int(cc_stats[idx_c, cv2.CC_STAT_AREA])
+            w_c = int(cc_stats[idx_c, cv2.CC_STAT_WIDTH])
+            h_c = int(cc_stats[idx_c, cv2.CC_STAT_HEIGHT])
+            # HUD words/scale bars are horizontally elongated or compact corner stamps
+            if area_c >= 14 and w_c >= 10 and h_c <= int(0.16 * h_p):
+                valid_hud[cc_lbl == idx_c] = 255
+        if np.any(valid_hud):
+            hud_mask = cv2.dilate(valid_hud, k_dil) > 0
+    return hud_mask
 
 
 def extract_tracks_from_video(
@@ -138,63 +212,100 @@ def extract_tracks_from_video(
     max_frames: int = 360,
     max_proc_dim: int = 720,
     min_track_frames: int = 8,
-    max_displacement_um_per_s: float = 320.0,
+    max_displacement_um_per_s: float = 950.0,
 ) -> ExtractedVideoTracks:
     """
-    Automatically detect and link swimming microalgae centroids from a microscopy video
-    using pure CPU background subtraction and sub-pixel intensity centroiding.
+    Automatically detect and link swimming microalgae centroids & cell-body radii from a
+    microscopy video on pure CPU without HUD-timestamp false positives or stalled-cell hollow-out.
     """
     import cv2
 
     vpath = Path(video_path)
-    frames, native_fps, orig_w, orig_h, scale, first_bgr = _load_video_frames_gray(
+    frames, container_fps, orig_w, orig_h, scale, first_bgr = _load_video_frames_gray(
         vpath, max_frames=max_frames, max_proc_dim=max_proc_dim
     )
-    fps = float(fps_override) if (fps_override is not None and fps_override > 0) else native_fps
+    fps = float(fps_override) if (fps_override is not None and fps_override > 0) else container_fps
     eff_px_um = float(pixel_size_um) / max(scale, 1e-6)  # um per processed pixel
 
-    # Temporal median background over <= 28 sampled frames (very fast on laptop CPU)
-    sample_idx = np.linspace(0, frames.shape[0] - 1, min(28, frames.shape[0]), dtype=int)
-    bg = np.median(frames[sample_idx], axis=0).astype(np.float32)
+    sample_idx = np.linspace(0, frames.shape[0] - 1, min(32, frames.shape[0]), dtype=int)
+    frames_sub = frames[sample_idx]
+    global_med = float(np.median(frames_sub))
+    global_p995 = float(np.percentile(frames_sub, 99.5))
 
-    # Expected cell area in processed pixels
-    cell_rad_px = max(1.1, 0.5 * float(cell_diam_um) / max(eff_px_um, 1e-3))
+    # Recommend display brightness boost for dim raw fluorescence recordings (e.g. ScienceDB dark-field)
+    rec_gain = 1.0
+    if global_med < 18.0 and global_p995 < 85.0:
+        rec_gain = round(min(5.0, max(2.2, 175.0 / max(global_p995, 12.0))), 1)
+
+    # 1. Build HUD timestamp / scale-bar exclusion mask
+    hud_mask = _build_hud_exclusion_mask(frames_sub)
+    valid_fov_mask = ~hud_mask
+
+    # 2. Expected cell radius & area bounds in processed pixels
+    cell_rad_px = max(1.5, 0.5 * float(cell_diam_um) / max(eff_px_um, 1e-3))
     expected_area = math.pi * (cell_rad_px ** 2)
-    min_area_px = min(max(2, int(math.floor(0.10 * expected_area))), 60)
-    max_area_px = max(min_area_px + 16, int(math.ceil(9.0 * expected_area)))
+    min_area_px = max(4, int(round(min(0.16 * expected_area, 120.0))))
+    max_area_px = max(min_area_px + 40, int(round(8.5 * expected_area)))
 
-    # Decide polarity if imaging_mode == "auto"
+    # 3. Temporal Life-Gate: full temporal max-min across frames catches even 1-frame fast microfluidic
+    #    fly-by swimmers while permanently rejecting immobile glass dust specks and static walls.
+    temp_max = np.max(frames, axis=0).astype(np.float32)
+    temp_min = np.min(frames, axis=0).astype(np.float32)
+    temp_span = cv2.GaussianBlur(temp_max - temp_min, (5, 5), 1.0)
+    span_vals = temp_span[valid_fov_mask] if np.any(valid_fov_mask) else temp_span.ravel()
+    span_med = float(np.median(span_vals))
+    span_mad = float(np.median(np.abs(span_vals - span_med))) + 1e-3
+    life_thresh = max(3.2 if global_med < 35.0 else 7.5, span_med + 4.2 * 1.4826 * span_mad)
+    life_raw = ((temp_span >= life_thresh) & valid_fov_mask).astype(np.uint8) * 255
+    dil_r = max(5, int(round(min(cell_rad_px * 0.85, 36.0))))
+    k_life = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * dil_r + 1, 2 * dil_r + 1))
+    life_gate = (cv2.dilate(life_raw, k_life) > 0) & valid_fov_mask
+
+    # 4. Determine contrast polarity relative to smooth spatial illumination background
+    bg_sigma = max(12.0, min(90.0, 2.2 * cell_rad_px))
     mid_f = frames[frames.shape[0] // 2].astype(np.float32)
+    mid_spatial_bg = cv2.GaussianBlur(mid_f, (0, 0), bg_sigma)
     if imaging_mode == "brightfield":
-        diff_mode = "dark"
-    elif imaging_mode == "fluorescence":
-        diff_mode = "bright"
+        polarity = "dark"
+    elif imaging_mode == "fluorescence" or global_med < 35.0:
+        polarity = "bright"
     else:
-        pos_tail = float(np.percentile(np.maximum(mid_f - bg, 0.0), 99.5))
-        neg_tail = float(np.percentile(np.maximum(bg - mid_f, 0.0), 99.5))
-        diff_mode = "bright" if pos_tail >= 1.15 * neg_tail else "abs"
+        act_sel = life_gate if np.any(life_gate) else valid_fov_mask
+        pos_p = float(np.percentile(np.maximum((mid_f - mid_spatial_bg)[act_sel], 0.0), 98.5))
+        neg_p = float(np.percentile(np.maximum((mid_spatial_bg - mid_f)[act_sel], 0.0), 98.5))
+        polarity = "bright" if pos_p >= 0.95 * neg_p else "dark"
 
+    # Morphological opening kernel sized to erase thin 1-2 px noise/text while preserving round cells
+    open_d = 5 if cell_rad_px >= 9.0 else 3
+    k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (open_d, open_d))
+    k_fill = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(3, min(15, int(round(cell_rad_px * 0.5)))), max(3, min(15, int(round(cell_rad_px * 0.5))))))
+
+    # Store detections per frame: array of [x_um, y_um, rad_orig_px]
     detections_per_frame: List[np.ndarray] = []
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
 
     for f_idx in range(frames.shape[0]):
         f_f32 = frames[f_idx].astype(np.float32)
-        if diff_mode == "dark":
-            diff = np.maximum(bg - f_f32, 0.0)
-        elif diff_mode == "bright":
-            diff = np.maximum(f_f32 - bg, 0.0)
+        sp_bg = cv2.GaussianBlur(f_f32, (0, 0), bg_sigma)
+        if polarity == "bright":
+            fg = np.maximum(f_f32 - sp_bg, 0.0)
         else:
-            diff = np.abs(f_f32 - bg)
+            fg = np.maximum(sp_bg - f_f32, 0.0)
 
-        diff_blur = cv2.GaussianBlur(diff, (3, 3), 0.7)
-        med = float(np.median(diff_blur))
-        mad = float(np.median(np.abs(diff_blur - med))) + 1e-3
-        thresh_val = max(6.0, med + 4.5 * 1.4826 * mad)
-        fg_mask = (diff_blur >= thresh_val).astype(np.uint8) * 255
-        fg_mask = cv2.morphologyEx(fg_mask, cv2.MORPH_OPEN, kernel)
+        fg_blur = cv2.GaussianBlur(fg, (3, 3), 0.8)
+        fov_vals = fg_blur[valid_fov_mask] if np.any(valid_fov_mask) else fg_blur.ravel()
+        med = float(np.median(fov_vals))
+        mad = float(np.median(np.abs(fov_vals - med))) + 1e-3
+        # Adaptive threshold separating whole cell body from illumination background
+        thr = max(2.6 if global_med < 35.0 else 12.0, med + 4.8 * 1.4826 * mad)
 
-        n_labels, labels, stats, _ = cv2.connectedComponentsWithStats(fg_mask, connectivity=8)
-        cents: List[Tuple[float, float, float]] = []
+        mask_u8 = ((fg_blur >= thr) & valid_fov_mask).astype(np.uint8) * 255
+        mask_u8 = cv2.morphologyEx(mask_u8, cv2.MORPH_OPEN, k_open)
+        if cell_rad_px >= 8.0:
+            # Fill dark internal organelles inside bright phase-halo cells so centroid sits dead-center!
+            mask_u8 = cv2.morphologyEx(mask_u8, cv2.MORPH_CLOSE, k_fill)
+
+        n_labels, labels, stats, _ = cv2.connectedComponentsWithStats(mask_u8, connectivity=8)
+        cents: List[Tuple[float, float, float, float]] = []
         for lbl in range(1, n_labels):
             area = int(stats[lbl, cv2.CC_STAT_AREA])
             if area < min_area_px or area > max_area_px:
@@ -203,28 +314,39 @@ def extract_tracks_from_video(
             y0 = int(stats[lbl, cv2.CC_STAT_TOP])
             w0 = int(stats[lbl, cv2.CC_STAT_WIDTH])
             h0 = int(stats[lbl, cv2.CC_STAT_HEIGHT])
+            # Reject extreme hair-like scratches / aspect-ratio > 4.2 artifacts
+            aspect = float(max(w0, h0)) / max(1.0, float(min(w0, h0)))
+            if aspect > 4.2:
+                continue
+
             sub_lbl = labels[y0 : y0 + h0, x0 : x0 + w0] == lbl
-            sub_w = diff_blur[y0 : y0 + h0, x0 : x0 + w0] * sub_lbl
-            w_sum = float(sub_w.sum())
+            # Require overlap with Temporal Life-Gate (eliminates static dirt specks on glass)
+            if np.any(life_gate) and not np.any(life_gate[y0 : y0 + h0, x0 : x0 + w0][sub_lbl]):
+                continue
+
+            # Compute geometric + clamped-contrast centroid of the WHOLE filled cell mask
+            # (clamping fg_blur avoids asymmetrical phase-halo hot-spots pulling centroid off-center)
+            sub_fg = np.minimum(fg_blur[y0 : y0 + h0, x0 : x0 + w0], thr * 2.5) * sub_lbl
+            w_sum = float(sub_fg.sum())
             if w_sum <= 1e-5:
                 continue
             ys_loc, xs_loc = np.indices((h0, w0), dtype=np.float32)
-            cx_proc = x0 + float((sub_w * xs_loc).sum()) / w_sum
-            cy_proc = y0 + float((sub_w * ys_loc).sum()) / w_sum
-            cents.append((cx_proc * eff_px_um, cy_proc * eff_px_um, w_sum))
+            cx_proc = x0 + float((sub_fg * xs_loc).sum()) / w_sum
+            cy_proc = y0 + float((sub_fg * ys_loc).sum()) / w_sum
+            equiv_rad_orig_px = math.sqrt(float(area) / math.pi) / max(scale, 1e-6)
+            cents.append((cx_proc * eff_px_um, cy_proc * eff_px_um, equiv_rad_orig_px, w_sum))
 
-        # Keep top-96 brightest cells per frame to avoid debris explosion on noisy videos
         if len(cents) > 96:
-            cents.sort(key=lambda item: item[2], reverse=True)
+            cents.sort(key=lambda item: item[3], reverse=True)
             cents = cents[:96]
         if cents:
-            detections_per_frame.append(np.array([[c[0], c[1]] for c in cents], dtype=np.float64))
+            detections_per_frame.append(np.array([[c[0], c[1], c[2]] for c in cents], dtype=np.float64))
         else:
-            detections_per_frame.append(np.zeros((0, 2), dtype=np.float64))
+            detections_per_frame.append(np.zeros((0, 3), dtype=np.float64))
 
-    # Constant-velocity predictive nearest-neighbor / Hungarian linking with gap <= 2 frames
+    # 5. Constant-velocity predictive Hungarian linking with gap <= 3 frames
     dt = 1.0 / max(fps, 1.0)
-    max_step_um = max(float(cell_diam_um) * 1.5, float(max_displacement_um_per_s) * dt * 1.35)
+    max_step_um = max(float(cell_diam_um) * 1.6, float(max_displacement_um_per_s) * dt * 1.45)
 
     active_tracks: List[Dict[str, Any]] = []
     finished_tracks: List[Dict[str, Any]] = []
@@ -234,16 +356,15 @@ def extract_tracks_from_video(
 
     for f_idx, dets in enumerate(detections_per_frame):
         t_sec = f_idx * dt
-        # Predict active track positions
         still_active: List[Dict[str, Any]] = []
         for trk in active_tracks:
-            gap = f_idx - int(trk["last_frame"])
-            if gap > 3:
+            if f_idx - int(trk["last_frame"]) > 3:
                 finished_tracks.append(trk)
             else:
                 still_active.append(trk)
         active_tracks = still_active
 
+        det_xy = dets[:, :2] if len(dets) > 0 else np.zeros((0, 2), dtype=np.float64)
         if len(active_tracks) > 0 and len(dets) > 0:
             preds = np.zeros((len(active_tracks), 2), dtype=np.float64)
             gates = np.zeros(len(active_tracks), dtype=np.float64)
@@ -252,7 +373,7 @@ def extract_tracks_from_video(
                 preds[i] = trk["last_xy"] + trk["vel"] * (gap * dt)
                 gates[i] = max_step_um * math.sqrt(float(gap))
 
-            dmat = np.linalg.norm(preds[:, None, :] - dets[None, :, :], axis=-1)
+            dmat = np.linalg.norm(preds[:, None, :] - det_xy[None, :, :], axis=-1)
             cost = np.where(dmat <= gates[:, None], dmat, 1e6)
             r_ind, c_ind = linear_sum_assignment(cost)
             matched_dets = set()
@@ -260,11 +381,11 @@ def extract_tracks_from_video(
                 if dmat[r_i, c_i] <= gates[r_i]:
                     trk = active_tracks[r_i]
                     dt_link = max((f_idx - int(trk["last_frame"])) * dt, 1e-4)
-                    inst_vel = (dets[c_i] - trk["last_xy"]) / dt_link
-                    trk["vel"] = 0.55 * trk["vel"] + 0.45 * inst_vel
-                    trk["last_xy"] = dets[c_i]
+                    inst_vel = (det_xy[c_i] - trk["last_xy"]) / dt_link
+                    trk["vel"] = 0.65 * trk["vel"] + 0.35 * inst_vel
+                    trk["last_xy"] = det_xy[c_i]
                     trk["last_frame"] = f_idx
-                    trk["points"].append((f_idx, t_sec, float(dets[c_i, 0]), float(dets[c_i, 1])))
+                    trk["points"].append((f_idx, t_sec, float(dets[c_i, 0]), float(dets[c_i, 1]), float(dets[c_i, 2])))
                     matched_dets.add(int(c_i))
 
             for c_i in range(len(dets)):
@@ -272,10 +393,10 @@ def extract_tracks_from_video(
                     active_tracks.append(
                         {
                             "id": next_tid,
-                            "last_xy": dets[c_i],
+                            "last_xy": det_xy[c_i],
                             "vel": np.zeros(2, dtype=np.float64),
                             "last_frame": f_idx,
-                            "points": [(f_idx, t_sec, float(dets[c_i, 0]), float(dets[c_i, 1]))],
+                            "points": [(f_idx, t_sec, float(dets[c_i, 0]), float(dets[c_i, 1]), float(dets[c_i, 2]))],
                         }
                     )
                     next_tid += 1
@@ -284,10 +405,10 @@ def extract_tracks_from_video(
                 active_tracks.append(
                     {
                         "id": next_tid,
-                        "last_xy": dets[c_i],
+                        "last_xy": det_xy[c_i],
                         "vel": np.zeros(2, dtype=np.float64),
                         "last_frame": f_idx,
-                        "points": [(f_idx, t_sec, float(dets[c_i, 0]), float(dets[c_i, 1]))],
+                        "points": [(f_idx, t_sec, float(dets[c_i, 0]), float(dets[c_i, 1]), float(dets[c_i, 2]))],
                     }
                 )
                 next_tid += 1
@@ -305,15 +426,26 @@ def extract_tracks_from_video(
     raw_frame_tracks: List[Dict[str, Any]] = []
     px_safe = max(float(pixel_size_um), 1e-6)
 
+    # Anti-aliasing Gaussian smoothing kernel width in frames (~25 ms physical window)
+    # Prevents high-fps (100-500 Hz) sub-pixel camera noise from inflating speed of stalled cells!
+    smooth_sigma_frames = max(0.0, 0.025 * fps) if fps > 35.0 else 0.65
+
     with open(out_csv, "w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["TRACK_ID", "FRAME", "POSITION_T", "POSITION_X", "POSITION_Y"])
         for out_idx, trk in enumerate(valid_tracks, start=1):
             pts = trk["points"]
-            for fr, ts, xu, yu in pts:
-                writer.writerow([out_idx, fr, f"{ts:.5f}", f"{xu:.3f}", f"{yu:.3f}"])
             arr_xy = np.array([[p[2], p[3]] for p in pts], dtype=np.float64)
             arr_t = np.array([p[1] for p in pts], dtype=np.float64)
+            arr_r = np.array([p[4] for p in pts], dtype=np.float64)
+            if len(arr_xy) >= 5 and smooth_sigma_frames > 0.25:
+                arr_xy[:, 0] = gaussian_filter1d(arr_xy[:, 0], sigma=smooth_sigma_frames, mode="nearest")
+                arr_xy[:, 1] = gaussian_filter1d(arr_xy[:, 1], sigma=smooth_sigma_frames, mode="nearest")
+
+            med_rad_px = round(float(np.median(arr_r)), 1)
+            for k, (fr, ts, _, _, _) in enumerate(pts):
+                writer.writerow([out_idx, fr, f"{ts:.5f}", f"{arr_xy[k, 0]:.3f}", f"{arr_xy[k, 1]:.3f}"])
+
             dts = np.clip(np.diff(arr_t), 1e-4, None)
             sp = float(np.mean(np.linalg.norm(np.diff(arr_xy, axis=0), axis=-1) / dts))
             dur = float(arr_t[-1] - arr_t[0])
@@ -323,10 +455,14 @@ def extract_tracks_from_video(
                 raw_frame_tracks.append(
                     {
                         "track_id": out_idx,
+                        "radius_px": med_rad_px,
                         "frames": [int(p[0]) for p in pts],
                         "times_s": [float(p[1]) for p in pts],
-                        "xy_um": [[float(p[2]), float(p[3])] for p in pts],
-                        "xy_px": [[round(float(p[2]) / px_safe, 1), round(float(p[3]) / px_safe, 1)] for p in pts],
+                        "xy_um": [[round(float(arr_xy[k, 0]), 3), round(float(arr_xy[k, 1]), 3)] for k in range(len(pts))],
+                        "xy_px": [
+                            [round(float(arr_xy[k, 0]) / px_safe, 1), round(float(arr_xy[k, 1]) / px_safe, 1)]
+                            for k in range(len(pts))
+                        ],
                     }
                 )
             if len(tracks_preview) < 32:
@@ -337,31 +473,34 @@ def extract_tracks_from_video(
                         "n_frames": len(pts),
                         "duration_s": round(dur, 2),
                         "mean_speed_um_s": round(sp, 2),
-                        "xy_um": [[round(p[2], 2), round(p[3], 2)] for p in pts[::step]],
+                        "xy_um": [[round(float(arr_xy[k, 0]), 2), round(float(arr_xy[k, 1]), 2)] for k in range(0, len(pts), step)],
                     }
                 )
 
-    # Render lightweight PNG overlay preview onto first frame
+    # Render lightweight PNG overlay preview onto first frame (applying rec_gain if dim fluorescence)
     preview_b64: Optional[str] = None
     if first_bgr is not None:
         canvas = first_bgr.copy()
+        if rec_gain > 1.2:
+            canvas = np.clip(canvas.astype(np.float32) * rec_gain, 0, 255).astype(np.uint8)
         palette = [
-            (203, 182, 98),
-            (50, 90, 200),
-            (143, 157, 42),
-            (43, 139, 217),
+            (248, 189, 56),
+            (60, 146, 251),
+            (153, 211, 52),
+            (94, 63, 244),
             (160, 125, 44),
             (122, 89, 109),
         ]
-        for idx_t, trk in enumerate(valid_tracks[:40]):
+        for idx_t, rtrk in enumerate(raw_frame_tracks[:40]):
             col = palette[idx_t % len(palette)]
             pts_px = np.array(
-                [[int(round(p[2] / eff_px_um)), int(round(p[3] / eff_px_um))] for p in trk["points"]],
+                [[int(round(xy[0] * scale)), int(round(xy[1] * scale))] for xy in rtrk["xy_px"]],
                 dtype=np.int32,
             )
             if len(pts_px) >= 2:
                 cv2.polylines(canvas, [pts_px], isClosed=False, color=col, thickness=2, lineType=cv2.LINE_AA)
-                cv2.circle(canvas, tuple(pts_px[-1]), radius=3, color=(255, 255, 255), thickness=-1, lineType=cv2.LINE_AA)
+                rad_draw = max(4, int(round(rtrk["radius_px"] * scale)))
+                cv2.circle(canvas, tuple(pts_px[-1]), radius=rad_draw, color=col, thickness=2, lineType=cv2.LINE_AA)
         ok_enc, buf = cv2.imencode(".png", canvas)
         if ok_enc:
             preview_b64 = "data:image/png;base64," + base64.b64encode(buf.tobytes()).decode("ascii")
@@ -376,6 +515,8 @@ def extract_tracks_from_video(
         fb_imgs: List[str] = []
         for fi in fb_idxs:
             g_im = frames[fi]
+            if rec_gain > 1.2:
+                g_im = np.clip(g_im.astype(np.float32) * rec_gain, 0, 255).astype(np.uint8)
             gh, gw = g_im.shape[:2]
             if gw > 480:
                 nh = max(16, int(round(gh * (480.0 / gw))))
@@ -392,7 +533,7 @@ def extract_tracks_from_video(
         num_tracks=len(valid_tracks),
         num_frames_processed=int(frames.shape[0]),
         native_fps=float(fps),
-        container_fps=float(native_fps),
+        container_fps=float(container_fps),
         frame_width_px=int(orig_w),
         frame_height_px=int(orig_h),
         pixel_size_um=float(pixel_size_um),
@@ -401,6 +542,7 @@ def extract_tracks_from_video(
         preview_png_base64=preview_b64,
         tracks_preview=tracks_preview,
         raw_frame_tracks=raw_frame_tracks,
+        recommended_brightness_gain=rec_gain,
         fallback_frames_b64=fallback_frames_b64,
         fallback_frame_indices=fallback_frame_indices,
     )
