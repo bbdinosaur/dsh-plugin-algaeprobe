@@ -2,6 +2,8 @@
 
 **面向实验组的跨平台（Windows / macOS）微藻微流控环境反演、局部异常热力图与载药递送设计软件及 DeepSeek Harness 插件**
 
+- **GitHub 线上仓库**：https://github.com/bbdinosaur/dsh-plugin-algaeprobe （实验组免 Git 一键下载压缩包：[点击下载 main.zip](https://github.com/bbdinosaur/dsh-plugin-algaeprobe/archive/refs/heads/main.zip)）
+
 - **普通无显卡笔记本友好（纯 CPU 极速推理）**：模型权重仅 **`7.97 MB`**（143 万参数），自动安装纯 CPU 精简版 PyTorch（约 150–210 MB，避开数 GB 的 CUDA 显卡包）。单样品轨迹反演耗时 **`< 0.1 秒`**，1080p/4K 显微镜 `.mp4` 视频自动追迹耗时 **`0.7–1.9 秒`**，20 s 有效递送量倒 U 曲线与 48 组三维反向参数推荐耗时 **`~2.2 秒`**；闲置 10 分钟自动释放内存（平时 `0%` CPU 占用）。
 - **开箱自带 10 组真实顶刊显微视频与实验演示包（`demo_data/`）**：无需实验组先准备数据，打开软件下拉框即可一键体验 **3 段真实显微镜 `.mp4` 实拍视频**（*eLife* 2021、*ScienceDB* 2026）、**真实 Fiji TrackMate `.xml`**、**顶刊微流控实测轨迹 `.csv`**（*PNAS* 2021、*JRSI* 2015、*Func. Ecol.* 2022）及 **20 µm 雨生红球藻全流程教学沙盒**。
 - **三种零门槛使用方式**：
@@ -14,6 +16,12 @@
 ## 一、 快速安装与启动（Windows & macOS 通用）
 
 > 前置环境：电脑装有 **Python 3.10+**（独立双击模式仅需 Python；若挂载到 DeepSeek Harness 还需已安装 **Node.js 20+** 与 **`dsh`**，无需安装 `pnpm`）。
+
+先获取仓库（命令行克隆，或直接下载上方 `main.zip` 解压）：
+```bash
+git clone https://github.com/bbdinosaur/dsh-plugin-algaeprobe.git
+cd dsh-plugin-algaeprobe
+```
 
 ### 方式 A：装入 DeepSeek Harness (`dsh`) 页面 + 对话批处理同时使用（推荐）
 - **Windows**：双击运行 `install_dsh_windows.bat`
@@ -92,15 +100,7 @@ dsh web
 
 ---
 
-## 五、 上传到 GitHub 与分发给实验组指南
+## 五、 分发给实验组与后续版本同步指南
 
-本仓库已做好完整精简与 `.gitignore` 隔离（含模型权重与全部 `demo_data/` 实拍视频/实验数据总计仅 **~26 MB**，所有单文件均 **`< 9 MB`**，**无需配置 Git LFS**，普通 Git 直接秒推）：
-
-1. 在 GitHub 网页新建一个空仓库（例如 `dsh-plugin-algaeprobe`，不要勾选自动生成 README）；
-2. 在本仓库目录执行以下两条命令即可完成推送：
-   ```bash
-   git remote add origin https://github.com/<你的GitHub用户名>/dsh-plugin-algaeprobe.git
-   git push -u origin main
-   ```
-   *(若本机使用 SSH 密钥，将地址换为 `git@github.com:<你的GitHub用户名>/dsh-plugin-algaeprobe.git` 即可。)*
-3. **发给实验组使用**：实验组既可以 `git clone` 该仓库，也可以直接在你的 GitHub 仓库页面点击绿色的 **`Code -> Download ZIP`** 下载解压，然后按上文第一节双击 `install_dsh_windows.bat` / `start_windows.bat`（Windows）或 `install_dsh_mac.command` / `start_mac.command`（Mac）即可直接用内置的 10 组数据上手体验。
+- **直接发给实验组**：把线上仓库链接 https://github.com/bbdinosaur/dsh-plugin-algaeprobe 发给实验组即可。不熟悉 Git 的实验人员可直接点击页面右上角绿色 **`Code -> Download ZIP`**（或直链 https://github.com/bbdinosaur/dsh-plugin-algaeprobe/archive/refs/heads/main.zip ）下载解压，Windows 双击 `start_windows.bat` / `install_dsh_windows.bat`，Mac 双击 `start_mac.command` / `install_dsh_mac.command`，即可直接用内置的 10 组实拍视频和实验数据上手体验。
+- **后续更新推送**：全部单文件均 `< 9 MB`（总体积 ~26 MB，无需配置 Git LFS），修改后直接 `git push` 即可同步到线上仓库。

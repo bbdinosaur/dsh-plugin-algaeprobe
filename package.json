@@ -2,6 +2,11 @@
   "name": "dsh-plugin-algaeprobe",
   "version": "0.1.0",
   "description": "AlgaeProbe Studio for DeepSeek Harness: CPU-lightweight microalgae microenvironment probing, spatial anomaly maps, cargo delivery optimization, reverse parameter recommendation, and batch video/trajectory analysis.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bbdinosaur/dsh-plugin-algaeprobe.git"
+  },
+  "homepage": "https://github.com/bbdinosaur/dsh-plugin-algaeprobe",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
