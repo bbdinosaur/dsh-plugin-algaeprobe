@@ -1,0 +1,4 @@
+# Cordis composition overlay for dsh-plugin-algaeprobe
+- insert:
+    - id: algaeprobe
+      name: 'dsh-plugin-algaeprobe'

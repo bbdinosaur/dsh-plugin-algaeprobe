@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "algaeprobe-studio-engine"
+version = "0.1.0"
+description = "Lightweight CPU-friendly microalgae microenvironment probing, video tracking, cargo delivery optimization, and reverse parameter recommendation engine for DeepSeek Harness."
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "torch>=2.1",
+    "opencv-python-headless>=4.8",
+    "fastapi>=0.110",
+    "uvicorn>=0.27",
+    "python-multipart>=0.0.9",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "httpx>=0.27",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["algae_probe*", "studio*"]

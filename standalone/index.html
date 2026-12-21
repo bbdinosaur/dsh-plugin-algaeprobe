@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AlgaeProbe Studio — 微藻微流控环境反演与载药递送设计工作台</title>
+  <style>
+    :root {
+      --navy: #1B4965;
+      --cerulean: #2C7DA0;
+      --teal: #2A9D8F;
+      --terracotta: #C85A32;
+      --ochre: #D98B2B;
+      --ink: #0F172A;
+      --slate: #475569;
+      --muted: #64748B;
+      --bg: #F8FAFC;
+      --card: #FFFFFF;
+      --border: #E2E8F0;
+      --ok-bg: #ECFDF5;
+      --ok-fg: #065F46;
+      --warn-bg: #FFFBEB;
+      --warn-fg: #92400E;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      font-size: 13.5px;
+      line-height: 1.45;
+    }
+    header {
+      background: var(--navy);
+      color: #fff;
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    header h1 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: 0.2px; }
+    header .sub { font-size: 12px; opacity: 0.86; }
+    .status-pill {
+      background: rgba(255,255,255,0.14);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 330px 1fr;
+      min-height: calc(100vh - 54px);
+    }
+    @media (max-width: 960px) {
+      .layout { grid-template-columns: 1fr; }
+    }
+    .sidebar {
+      background: var(--card);
+      border-right: 1px solid var(--border);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .main {
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      overflow-x: hidden;
+    }
+    .section-title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: var(--navy);
+      letter-spacing: 0.4px;
+      margin: 0 0 8px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+    .field label { font-size: 12px; color: var(--slate); font-weight: 500; }
+    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    input, select, textarea {
+      width: 100%;
+      padding: 6px 9px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 13px;
+      color: var(--ink);
+      background: #fff;
+    }
+    input:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: var(--cerulean);
+    }
+    .dropzone {
+      border: 1.5px dashed #94A3B8;
+      border-radius: 8px;
+      padding: 10px;
+      text-align: center;
+      background: #F8FAFC;
+      cursor: pointer;
+      font-size: 12px;
+      color: var(--slate);
+      transition: all 0.15s;
+    }
+    .dropzone:hover { border-color: var(--cerulean); background: #F0F9FF; }
+    .btn {
+      padding: 8px 12px;
+      border-radius: 6px;
+      border: 1px solid transparent;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .btn-primary { background: var(--navy); color: #fff; }
+    .btn-primary:hover { background: var(--cerulean); }
+    .btn-primary:disabled { opacity: 0.55; cursor: wait; }
+    .btn-outline { background: #fff; border-color: var(--border); color: var(--ink); font-weight: 500; }
+    .btn-outline:hover { background: #F1F5F9; }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+      flex-wrap: wrap;
+    }
+    .tab-btn {
+      padding: 7px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--slate);
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: var(--navy);
+      color: #fff;
+      border-color: var(--navy);
+    }
+    .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 1180px) { .grid2 { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      box-shadow: 0 1px 2px rgba(15,23,42,0.03);
+    }
+    .card h3 {
+      margin: 0 0 10px 0;
+      font-size: 14px;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .kpi {
+      background: #F8FAFC;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .kpi .k-lbl { font-size: 11.5px; color: var(--muted); }
+    .kpi .k-val { font-size: 18px; font-weight: 700; color: var(--navy); margin-top: 2px; }
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .badge-ok { background: var(--ok-bg); color: var(--ok-fg); }
+    .badge-warn { background: var(--warn-bg); color: var(--warn-fg); }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--slate); font-weight: 600; background: #F8FAFC; }
+    .advice-banner {
+      background: #F0F9FF;
+      border-left: 4px solid var(--cerulean);
+      padding: 11px 14px;
+      border-radius: 6px;
+      font-size: 13px;
+      color: #0C4A6E;
+    }
+    .notice-bar {
+      background: #FFFBEB;
+      border: 1px solid #FDE68A;
+      color: #92400E;
+      padding: 7px 11px;
+      border-radius: 6px;
+      font-size: 12px;
+    }
+    svg { width: 100%; height: auto; display: block; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>AlgaeProbe Studio · 微藻微流控环境反演与载药递送设计工作台</h1>
+      <div class="sub">纯 CPU 轻量化本地引擎 · 支持显微镜视频自动追迹 / 空间异常热力图 / 90% 保形可信区间 / 有效递送量寻优 / 反向微藻参数推荐</div>
+    </div>
+    <div class="status-pill" id="engineStatus">正在连接本地引擎...</div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <div>
+        <div class="section-title">
+          <span>1. 导入显微镜视频或轨迹文件</span>
+        </div>
+        <div class="row2" style="margin-bottom:8px;">
+          <button class="btn btn-outline" onclick="loadDemo(0)" style="font-size:11.5px;">示例: 衣藻剪切流道</button>
+          <button class="btn btn-outline" onclick="loadDemo(1)" style="font-size:11.5px;">示例: 雨生红球藻受限</button>
+        </div>
+        <div class="dropzone" onclick="document.getElementById('mainFileInput').click()">
+          <div id="mainFileLabel"><strong>点击上传</strong> 或拖入视频 (.mp4/.avi/.tif) 或标准轨迹 (.csv/.xml)</div>
+          <input type="file" id="mainFileInput" accept=".csv,.xml,.mp4,.avi,.mov,.tif,.tiff" style="display:none" onchange="uploadSelectedFile(this, 'main')" />
+        </div>
+        <div class="field" style="margin-top:6px;">
+          <label>主数据文件路径（或上传后自动填入）</label>
+          <input type="text" id="filePath" placeholder="例如 D:\实验\sample1.mp4 或 .csv" />
+        </div>
+        <div class="dropzone" style="padding:7px;" onclick="document.getElementById('ctrlFileInput').click()">
+          <div id="ctrlFileLabel" style="font-size:11.5px;">（可选）上传<strong>同批室温自由游动对照</strong>用于锚定活力与温度</div>
+          <input type="file" id="ctrlFileInput" accept=".csv,.xml,.mp4,.avi,.mov,.tif,.tiff" style="display:none" onchange="uploadSelectedFile(this, 'ctrl')" />
+        </div>
+        <div class="field" style="margin-top:4px;">
+          <input type="text" id="ctrlFilePath" placeholder="可选：同批室温对照文件路径" />
+        </div>
+      </div>
+
+      <div>
+        <div class="section-title"><span>2. 微藻与材料基础参数</span></div>
+        <div class="field">
+          <label>藻种预设</label>
+          <select id="speciesPreset" onchange="onSpeciesChange()">
+            <option value="haematococcus_motile">雨生红球藻 (H. pluvialis 游动期 ~20 µm)</option>
+            <option value="chlamydomonas_wt">莱茵衣藻 (C. reinhardtii 野生型 ~10 µm)</option>
+            <option value="pyramimonas_octopus">八鞭毛微藻 (P. octopus ~13.5 µm)</option>
+            <option value="custom">自定义微藻材料批次</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>已保存批次校准档案</label>
+          <select id="profileSelect">
+            <option value="default_pretrained">默认预训练通用模型 (V4 校准权重)</option>
+          </select>
+        </div>
+        <div class="row2">
+          <div class="field">
+            <label>微藻裸粒径 d_cell (µm)</label>
+            <input type="number" id="cellDiam" value="20.0" step="0.5" min="4" max="60" />
+          </div>
+          <div class="field">
+            <label>单藻挂药量 (pg/cell)</label>
+            <input type="number" id="cargoLoad" value="15.0" step="2.0" min="0" max="300" />
+          </div>
+        </div>
+        <div class="row2">
+          <div class="field">
+            <label>比例尺 (µm/px, CSV=1)</label>
+            <input type="number" id="pixelSize" value="1.0" step="0.05" min="0.05" />
+          </div>
+          <div class="field">
+            <label>拍摄帧率 FPS</label>
+            <input type="number" id="fpsInput" value="20.0" step="1" min="1" />
+          </div>
+        </div>
+        <div class="field">
+          <label>已知芯片横向宽度 W (µm，留空则盲测反演)</label>
+          <input type="number" id="knownWidth" placeholder="可选：填入已知通道宽度提升非几何反演精度" />
+        </div>
+      </div>
+
+      <div>
+        <div class="section-title"><span>3. 一键执行预测功能</span></div>
+        <div style="display:flex; flex-direction:column; gap:7px;">
+          <button class="btn btn-primary" id="btnRunAnalyze" onclick="runAnalyze()">🔬 运行运动分析 + 环境反演 + 空间分布图</button>
+          <button class="btn btn-outline" id="btnRunDelivery" onclick="switchTab('delivery'); runDelivery();">💊 预测有效载荷递送量峰值曲线</button>
+          <button class="btn btn-outline" id="btnRunRecommend" onclick="switchTab('recommend'); runRecommend();">🎯 根据目标环境反向推荐微藻参数</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="tabs">
+        <button class="tab-btn active" id="tabBtn_probe" onclick="switchTab('probe')">1. 运动分析 & 局部微环境分布图</button>
+        <button class="tab-btn" id="tabBtn_delivery" onclick="switchTab('delivery')">2. 有效载荷递送量预测 (倒 U 型寻优)</button>
+        <button class="tab-btn" id="tabBtn_recommend" onclick="switchTab('recommend')">3. 目标环境反向推荐微藻参数</button>
+        <button class="tab-btn" id="tabBtn_calibrate" onclick="switchTab('calibrate')">4. 新批次雨生红球藻快速校准 & 批处理记录</button>
+      </div>
+
+      <!-- TAB 1: PROBE & SPATIAL MAP -->
+      <section id="panel_probe">
+        <div id="probeEmpty" class="card">
+          <h3>准备就绪</h3>
+          <p style="color:var(--slate);margin:0;">请在左侧点击「<strong>示例: 雨生红球藻受限</strong>」或上传显微镜视频 / TrackMate 轨迹文件，然后点击「<strong>运行运动分析 + 环境反演 + 空间分布图</strong>」。</p>
+        </div>
+        <div id="probeContent" style="display:none; flex-direction:column; gap:14px;">
+          <div class="kpi-strip" id="probeKpis"></div>
+          <div id="anomalyBanner"></div>
+          <div class="grid2">
+            <div class="card">
+              <h3><span>二维游动轨迹与四模态着色图</span><span id="trajSub" style="font-size:11.5px;color:var(--muted);font-weight:400;"></span></h3>
+              <div id="trajPlotBox"></div>
+            </div>
+            <div class="card">
+              <h3>
+                <span>局部微环境空间分布热力图 (5×5)</span>
+                <select id="heatmapField" style="width:auto;padding:3px 7px;font-size:12px;" onchange="renderSpatialHeatmap()">
+                  <option value="stall_fraction">局部受阻停滞异常概率</option>
+                  <option value="local_speed_um_s">局部平均游速 (µm/s)</option>
+                  <option value="height_um">局部反演净空高度 H (µm)</option>
+                  <option value="shear_s_inv">局部流体剪切率 γ̇ (s⁻¹)</option>
+                </select>
+              </h3>
+              <div id="spatialPlotBox"></div>
+            </div>
+          </div>
+          <div class="grid2">
+            <div class="card">
+              <h3><span>四模态运动规律分解 & (v, |ω̃|) 相图</span></h3>
+              <div id="modePlotBox"></div>
+            </div>
+            <div class="card">
+              <h3>
+                <span>微环境反演结果与 90% 保形可信范围</span>
+                <button class="btn btn-outline" style="padding:3px 9px;font-size:11.5px;" onclick="exportProbeCsv()">导出 CSV 报告</button>
+              </h3>
+              <div id="envTableBox"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: CARGO DELIVERY CURVE -->
+      <section id="panel_delivery" style="display:none; flex-direction:column; gap:14px;">
+        <div class="card">
+          <h3><span>微流控芯片结构与挂药扫描设置</span><button class="btn btn-primary" style="padding:5px 12px;font-size:12.5px;" onclick="runDelivery()">重新计算 20 s 递送曲线</button></h3>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;">
+            <div class="field"><label>候选芯片结构</label>
+              <select id="delChip">
+                <option value="straight_stenosis">变高狭窄台阶直通道</option>
+                <option value="y_bifurcation">2.5D 变深 Y 型分叉</option>
+                <option value="u_bend">U 型弯道迷宫</option>
+                <option value="micropillar_array">微柱阵列通道</option>
+              </select>
+            </div>
+            <div class="field"><label>主通道高度 H (µm)</label><input type="number" id="delH" value="32" step="1" /></div>
+            <div class="field"><label>狭窄区/浅支高度 (µm)</label><input type="number" id="delHSten" value="22" step="1" /></div>
+            <div class="field"><label>外部光导引模式</label>
+              <select id="delOpt">
+                <option value="zone_relay">分区切换 LED 继电 / 双角消影光纤</option>
+                <option value="single_led">单向单光源 LED (含壁面阴影)</option>
+                <option value="none">无外场引导 (纯自推进)</option>
+              </select>
+            </div>
+            <div class="field"><label>投加微藻总数 N_inj</label><input type="number" id="delNInj" value="10000" step="1000" /></div>
+            <div class="field"><label>最大扫描负载 (pg/cell)</label><input type="number" id="delMaxLoad" value="120" step="10" /></div>
+            <div class="field"><label>等效黏度倍率 μ/μ_w (定性)</label><input type="number" id="delVisc" value="1.0" step="0.2" min="0.8" max="6.0" /></div>
+          </div>
+          <div class="notice-bar" style="margin-top:6px;">
+            科学边界声明：有效递送量 D_eff = N_inj · m_cargo · P_arr 仅评价 20 s 微流控物理输运到达目标区的总载药剂量，不含体内释药动力学。支持输入实测「挂药量-游速」标定点覆盖默认斯托克斯沉降先验。
+          </div>
+        </div>
+        <div id="deliveryResultBox"></div>
+      </section>
+
+      <!-- TAB 3: REVERSE PARAMETER RECOMMENDATION -->
+      <section id="panel_recommend" style="display:none; flex-direction:column; gap:14px;">
+        <div class="card">
+          <h3><span>输入目标微环境 → 反向推荐微藻粒径、活力与挂药参数</span><button class="btn btn-primary" style="padding:5px 12px;font-size:12.5px;" onclick="runRecommend()">运行帕累托反向寻优</button></h3>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:10px;">
+            <div class="field"><label>目标最小通道高度 H (µm)</label><input type="number" id="recH" value="22" step="1" /></div>
+            <div class="field"><label>目标通道宽度 W (µm)</label><input type="number" id="recW" value="120" step="10" /></div>
+            <div class="field"><label>目标环境剪切率 γ̇ (s⁻¹)</label><input type="number" id="recShear" value="0.5" step="0.25" /></div>
+            <div class="field"><label>目标环境温度 T (°C)</label><input type="number" id="recTemp" value="22.0" step="1" /></div>
+            <div class="field"><label>等效介质黏度倍率 μ/μ_w</label><input type="number" id="recVisc" value="1.0" step="0.2" min="0.8" max="6.0" /></div>
+            <div class="field"><label>光导引配置</label>
+              <select id="recOpt">
+                <option value="zone_relay">双角消影光纤 / 分区 LED</option>
+                <option value="single_led">单向单 LED</option>
+                <option value="none">无外场引导</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div id="recommendResultBox"></div>
+      </section>
+
+      <!-- TAB 4: NEW BATCH CALIBRATION & HISTORY -->
+      <section id="panel_calibrate" style="display:none; flex-direction:column; gap:14px;">
+        <div class="grid2">
+          <div class="card">
+            <h3><span>新批次微藻（如雨生红球藻）快速 LoRA 校准</span></h3>
+            <p style="font-size:12.5px;color:var(--slate);margin-top:0;">利用新批次活体材料在已知标准玻片/通道中的 16–48 条游动轨迹，3 秒完成 6,141 参数耦合低秩适配器校准并保存为批次档案。</p>
+            <div class="field"><label>新批次档案名称</label><input type="text" id="calName" value="雨生红球藻_新批次A" /></div>
+            <div class="row2">
+              <div class="field"><label>校准通道已知高度 H (µm, 玻片留空)</label><input type="number" id="calH" placeholder="开放深玻片可留空" /></div>
+              <div class="field"><label>校准环境已知温度 (°C)</label><input type="number" id="calT" value="22.0" /></div>
+            </div>
+            <div class="field">
+              <label>（可选）实测不同挂药量的自由游速标定点 `负载pg:游速µm/s`（逗号分隔）</label>
+              <input type="text" id="calCargoPts" placeholder="例如: 0:58.5, 30:46.2, 60:31.0, 100:16.5" />
+            </div>
+            <button class="btn btn-primary" onclick="runCalibrate()">⚡ 用左侧当前文件执行快速校准并保存档案</button>
+            <div id="calOutput" style="margin-top:10px;"></div>
+          </div>
+          <div class="card">
+            <h3><span>最近分析与 DeepSeek Agent 批处理同步记录</span><button class="btn btn-outline" style="padding:3px 9px;font-size:11.5px;" onclick="refreshPresets()">刷新</button></h3>
+            <div id="historyBox" style="font-size:12.5px;color:var(--slate);">暂无记录</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const API_BASE = window.__ALGAEPROBE_API_BASE__ || "";
+    let statePresets = null;
+    let lastProbeResult = null;
+
+    async function apiFetch(path, opts = {}) {
+      const res = await fetch(API_BASE + path, opts);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || JSON.stringify(data));
+      return data;
+    }
+
+    async function refreshPresets() {
+      try {
+        const info = await apiFetch("/api/presets");
+        statePresets = info;
+        document.getElementById("engineStatus").textContent =
+          `本地 CPU 引擎就绪 · 档案: ${info.active_profile_id}`;
+        const sel = document.getElementById("profileSelect");
+        const cur = sel.value;
+        sel.innerHTML = `<option value="default_pretrained">默认预训练通用模型 (V4 校准权重)</option>`;
+        for (const p of info.saved_profiles || []) {
+          const opt = document.createElement("option");
+          opt.value = p.profile_id;
+          opt.textContent = `${p.profile_name} (d=${p.cell_diam_um}µm, v0=${p.measured_base_speed_um_s}µm/s)`;
+          sel.appendChild(opt);
+        }
+        if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+
+        const hBox = document.getElementById("historyBox");
+        if (info.recent_events && info.recent_events.length > 0) {
+          hBox.innerHTML = info.recent_events.map(ev =>
+            `<div style="padding:7px 0;border-bottom:1px solid var(--border);">
+              <strong>${ev.title}</strong> <span style="color:var(--muted);font-size:11px;">${ev.timestamp}</span>
+              <div style="font-size:11.5px;color:var(--slate);margin-top:2px;"><code>${JSON.stringify(ev.summary)}</code></div>
+            </div>`
+          ).join("");
+        }
+      } catch (e) {
+        document.getElementById("engineStatus").textContent = "引擎连接失败: " + e.message;
+      }
+    }
+
+    function onSpeciesChange() {
+      const sp = document.getElementById("speciesPreset").value;
+      const map = {
+        haematococcus_motile: { d: 20.0, m: 25.0, maxM: 140, h: 34, hs: 23 },
+        chlamydomonas_wt: { d: 10.0, m: 12.0, maxM: 60, h: 24, hs: 13 },
+        pyramimonas_octopus: { d: 13.5, m: 18.0, maxM: 90, h: 28, hs: 17 },
+        custom: { d: 12.0, m: 15.0, maxM: 80, h: 25, hs: 15 },
+      };
+      const cfg = map[sp] || map.custom;
+      document.getElementById("cellDiam").value = cfg.d;
+      document.getElementById("cargoLoad").value = cfg.m;
+      document.getElementById("delMaxLoad").value = cfg.maxM;
+      document.getElementById("delH").value = cfg.h;
+      document.getElementById("delHSten").value = cfg.hs;
+      document.getElementById("recH").value = cfg.hs;
+    }
+
+    function loadDemo(idx) {
+      if (!statePresets || !statePresets.demo_datasets[idx]) return;
+      const d = statePresets.demo_datasets[idx];
+      document.getElementById("filePath").value = d.file_path;
+      document.getElementById("ctrlFilePath").value = d.control_file_path || "";
+      document.getElementById("speciesPreset").value = d.species_preset;
+      onSpeciesChange();
+      document.getElementById("fpsInput").value = d.fps;
+      document.getElementById("pixelSize").value = d.pixel_size_um;
+      runAnalyze();
+    }
+
+    async function uploadSelectedFile(inputEl, target) {
+      if (!inputEl.files || !inputEl.files[0]) return;
+      const f = inputEl.files[0];
+      const lbl = document.getElementById(target === "main" ? "mainFileLabel" : "ctrlFileLabel");
+      lbl.textContent = `正在上传 ${f.name}...`;
+      const fd = new FormData();
+      fd.append("file", f);
+      try {
+        const res = await apiFetch("/api/upload", { method: "POST", body: fd });
+        document.getElementById(target === "main" ? "filePath" : "ctrlFilePath").value = res.saved_path;
+        lbl.innerHTML = `已加载: <strong>${res.file_name}</strong>`;
+      } catch (e) {
+        lbl.textContent = "上传失败: " + e.message;
+      }
+    }
+
+    function switchTab(name) {
+      for (const t of ["probe", "delivery", "recommend", "calibrate"]) {
+        document.getElementById("panel_" + t).style.display = (t === name) ? (t === "probe" ? "block" : "flex") : "none";
+        document.getElementById("tabBtn_" + t).classList.toggle("active", t === name);
+      }
+    }
+
+    async function runAnalyze() {
+      const fp = document.getElementById("filePath").value.trim();
+      if (!fp) { alert("请先选择示例数据或上传视频/轨迹文件！"); return; }
+      switchTab("probe");
+      const btn = document.getElementById("btnRunAnalyze");
+      btn.disabled = true; btn.textContent = "正在分析轨迹与微环境...";
+      try {
+        const kw = document.getElementById("knownWidth").value.trim();
+        const body = {
+          file_path: fp,
+          control_file_path: document.getElementById("ctrlFilePath").value.trim() || null,
+          profile_id: document.getElementById("profileSelect").value,
+          species_preset: document.getElementById("speciesPreset").value,
+          fps: parseFloat(document.getElementById("fpsInput").value) || 20.0,
+          pixel_size_um: parseFloat(document.getElementById("pixelSize").value) || 1.0,
+          cell_diam_um: parseFloat(document.getElementById("cellDiam").value) || 10.0,
+          cargo_load_pg: parseFloat(document.getElementById("cargoLoad").value) || 0.0,
+          known_width_um: kw ? parseFloat(kw) : null,
+          grid_size: 5,
+        };
+        const res = await apiFetch("/api/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        lastProbeResult = res;
+        renderProbeResult(res);
+        refreshPresets();
+      } catch (e) {
+        alert("分析失败: " + e.message);
+      } finally {
+        btn.disabled = false; btn.textContent = "🔬 运行运动分析 + 环境反演 + 空间分布图";
+      }
+    }
+
+    function renderProbeResult(res) {
+      document.getElementById("probeEmpty").style.display = "none";
+      document.getElementById("probeContent").style.display = "flex";
+      const ks = res.kinematics_summary;
+      const runM = ks.mode_fractions[0]?.percent ?? 0;
+      const stallM = ks.mode_fractions[3]?.percent ?? 0;
+      document.getElementById("probeKpis").innerHTML = `
+        <div class="kpi"><div class="k-lbl">有效标准轨迹段 (20 Hz)</div><div class="k-val">${res.ingest.num_valid_segments} 条</div></div>
+        <div class="kpi"><div class="k-lbl">群体平均游速</div><div class="k-val">${ks.mean_speed_um_s} <span style="font-size:12px">µm/s</span></div></div>
+        <div class="kpi"><div class="k-lbl">直行游动 / 受阻停滞占比</div><div class="k-val">${runM}% / <span style="color:var(--terracotta)">${stallM}%</span></div></div>
+        <div class="kpi"><div class="k-lbl">挂药等效粒径 (阻尼保留)</div><div class="k-val">${res.cargo_mapping.effective_diam_um} µm <span style="font-size:12px">(${Math.round(res.cargo_mapping.beta_v*100)}%)</span></div></div>
+        <div class="kpi"><div class="k-lbl">纯 CPU 推理耗时</div><div class="k-val">${res.elapsed_ms} <span style="font-size:12px">ms</span></div></div>
+      `;
+
+      const anoms = res.spatial_map.anomalies || [];
+      document.getElementById("anomalyBanner").innerHTML = anoms.length > 0
+        ? `<div class="advice-banner" style="border-left-color:var(--terracotta);background:#FEF2F2;color:#7F1D1D;">
+            <strong>检测到 ${anoms.length} 处局部微环境异常区：</strong><br/>
+            ${anoms.map(a => "• " + a.description_zh).join("<br/>")}
+           </div>`
+        : `<div class="advice-banner"><strong>局部空间扫描正常：</strong>视野内 5×5 分区未见显著局部机械卡死或异常高剪切热点。</div>`;
+
+      // 1) Trajectory plot (or video overlay PNG if uploaded video)
+      const modeColors = ["#1B4965", "#C85A32", "#2A9D8F", "#D98B2B"];
+      if (res.ingest.video_tracking && res.ingest.video_tracking.preview_png_base64) {
+        document.getElementById("trajSub").textContent = `视频自动提取 ${res.ingest.video_tracking.num_tracks_extracted} 条轨迹`;
+        document.getElementById("trajPlotBox").innerHTML = `<img src="${res.ingest.video_tracking.preview_png_base64}" style="width:100%;border-radius:6px;border:1px solid var(--border);" />`;
+      } else {
+        document.getElementById("trajSub").textContent = `展示前 ${ks.trajectories_2d.length} 条轨迹 (µm)`;
+        const [x0, y0, x1, y1] = res.spatial_map.bounds_xy_um;
+        const W = 420, H = 270, pad = 28;
+        const sx = x => pad + ((x - x0) / Math.max(x1 - x0, 1e-3)) * (W - 2 * pad);
+        const sy = y => H - pad - ((y - y0) / Math.max(y1 - y0, 1e-3)) * (H - 2 * pad);
+        const paths = ks.trajectories_2d.map(tr => {
+          const d = tr.xy.map((p, i) => `${i === 0 ? "M" : "L"}${sx(p[0]).toFixed(1)},${sy(p[1]).toFixed(1)}`).join(" ");
+          const last = tr.xy[tr.xy.length - 1];
+          const c = modeColors[tr.dominant_mode] || "#1B4965";
+          return `<path d="${d}" fill="none" stroke="${c}" stroke-width="1.6" opacity="0.82"/><circle cx="${sx(last[0]).toFixed(1)}" cy="${sy(last[1]).toFixed(1)}" r="2.6" fill="${c}"/>`;
+        }).join("");
+        document.getElementById("trajPlotBox").innerHTML = `
+          <svg viewBox="0 0 ${W} ${H}">
+            <rect x="${pad}" y="${pad}" width="${W-2*pad}" height="${H-2*pad}" fill="#F8FAFC" stroke="#CBD5E1"/>
+            ${paths}
+            <text x="${pad}" y="${H-6}" font-size="10" fill="#64748B">x: [${x0}, ${x1}] µm</text>
+            <text x="${W-pad}" y="${H-6}" font-size="10" fill="#64748B" text-anchor="end">y: [${y0}, ${y1}] µm</text>
+          </svg>`;
+      }
+
+      renderSpatialHeatmap();
+
+      // 3) Mode bars & phase scatter
+      const bars = ks.mode_fractions.map(m => `
+        <div style="margin-bottom:7px;">
+          <div style="display:flex;justify-content:space-between;font-size:12px;">
+            <span><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${m.color};margin-right:6px;"></span>${m.label_zh}</span>
+            <strong>${m.percent}%</strong>
+          </div>
+          <div style="height:7px;background:#E2E8F0;border-radius:4px;overflow:hidden;margin-top:3px;">
+            <div style="width:${Math.min(100, m.percent)}%;height:100%;background:${m.color};"></div>
+          </div>
+        </div>`).join("");
+      const Wp = 420, Hp = 150, pp = 28;
+      const maxV = Math.max(120, ...ks.phase_scatter.map(p => p.speed_um_s));
+      const maxW = Math.max(18, ...ks.phase_scatter.map(p => p.omega_rad_s));
+      const dots = ks.phase_scatter.map(p => {
+        const cx = pp + (p.speed_um_s / maxV) * (Wp - 2 * pp);
+        const cy = Hp - pp - (Math.min(p.omega_rad_s, maxW) / maxW) * (Hp - 2 * pp);
+        return `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="2.3" fill="${modeColors[p.mode]}" opacity="0.68"/>`;
+      }).join("");
+      document.getElementById("modePlotBox").innerHTML = `
+        ${bars}
+        <svg viewBox="0 0 ${Wp} ${Hp}" style="margin-top:8px;">
+          <rect x="${pp}" y="${10}" width="${Wp-2*pp}" height="${Hp-pp-10}" fill="#F8FAFC" stroke="#E2E8F0"/>
+          ${dots}
+          <text x="${Wp/2}" y="${Hp-5}" font-size="10" fill="#64748B" text-anchor="middle">游速 v (µm/s, 0 → ${Math.round(maxV)})</text>
+          <text x="10" y="${Hp/2}" font-size="10" fill="#64748B" transform="rotate(-90 10 ${Hp/2})" text-anchor="middle">|ω̃| (rad/s)</text>
+        </svg>`;
+
+      // 4) Environment probing table
+      document.getElementById("envTableBox").innerHTML = `
+        <table>
+          <thead><tr><th>微环境变量</th><th>反演点估计</th><th>90% 保形可信范围</th><th>可辨识度 O_k</th><th>物理诊断说明</th></tr></thead>
+          <tbody>
+            ${res.environment_probing.map(r => `
+              <tr>
+                <td><strong>${r.label_zh}</strong></td>
+                <td>${r.in_scope && r.mean !== null ? `<strong>${r.mean} ${r.unit}</strong>` : `<span style="color:var(--muted)">弃权 (原始 ${r.raw_estimate})</span>`}</td>
+                <td>${r.in_scope && r.ci90 ? `[${r.ci90[0]}, ${r.ci90[1]}] ${r.unit}` : "—"}</td>
+                <td><span class="badge ${r.in_scope ? "badge-ok" : "badge-warn"}">${r.observability_score}</span></td>
+                <td style="font-size:11.5px;color:var(--slate);">${r.note_zh}</td>
+              </tr>`).join("")}
+          </tbody>
+        </table>`;
+    }
+
+    function renderSpatialHeatmap() {
+      if (!lastProbeResult) return;
+      const sm = lastProbeResult.spatial_map;
+      const field = document.getElementById("heatmapField").value;
+      const mat = sm[field];
+      const G = sm.grid_size;
+      const flat = mat.flat();
+      const mn = Math.min(...flat), mx = Math.max(...flat, mn + 1e-4);
+      const W = 420, H = 270, pad = 28;
+      const cw = (W - 2 * pad) / G, ch = (H - 2 * pad) / G;
+      let cells = "";
+      for (let r = 0; r < G; r++) {
+        for (let c = 0; c < G; c++) {
+          const val = mat[r][c];
+          const t = (val - mn) / (mx - mn);
+          const isWarn = field === "stall_fraction" || field === "shear_s_inv";
+          const col = isWarn
+            ? `rgb(${Math.round(241 - 41*t)}, ${Math.round(245 - 155*t)}, ${Math.round(249 - 199*t)})`
+            : `rgb(${Math.round(240 - 213*t)}, ${Math.round(249 - 176*t)}, ${Math.round(255 - 154*t)})`;
+          const x = pad + c * cw;
+          const y = H - pad - (r + 1) * ch;
+          cells += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${cw.toFixed(1)}" height="${ch.toFixed(1)}" fill="${col}" stroke="#fff" stroke-width="1.5"/>`;
+          cells += `<text x="${(x + cw/2).toFixed(1)}" y="${(y + ch/2 + 4).toFixed(1)}" font-size="11" font-weight="600" fill="${t > 0.62 ? "#fff" : "#0F172A"}" text-anchor="middle">${Number(val).toFixed(field === "stall_fraction" ? 2 : 1)}</text>`;
+        }
+      }
+      const [x0, y0, x1, y1] = sm.bounds_xy_um;
+      document.getElementById("spatialPlotBox").innerHTML = `
+        <svg viewBox="0 0 ${W} ${H}">
+          ${cells}
+          <text x="${pad}" y="${H-6}" font-size="10" fill="#64748B">x: ${x0} → ${x1} µm</text>
+          <text x="${W-pad}" y="${H-6}" font-size="10" fill="#64748B" text-anchor="end">y: ${y0} → ${y1} µm</text>
+        </svg>`;
+    }
+
+    async function runDelivery() {
+      const box = document.getElementById("deliveryResultBox");
+      box.innerHTML = `<div class="card">正在并行推演 9 档挂药浓度 × 20 s 微流控物理输运轨迹 (约 2 秒)...</div>`;
+      try {
+        const body = {
+          species_preset: document.getElementById("speciesPreset").value,
+          profile_id: document.getElementById("profileSelect").value,
+          source_file_path: document.getElementById("ctrlFilePath").value.trim() || document.getElementById("filePath").value.trim() || null,
+          cell_diam_um: parseFloat(document.getElementById("cellDiam").value) || 20.0,
+          injected_cell_count: parseInt(document.getElementById("delNInj").value) || 10000,
+          max_cargo_load_pg: parseFloat(document.getElementById("delMaxLoad").value) || 120.0,
+          chip_template: document.getElementById("delChip").value,
+          channel_height_um: parseFloat(document.getElementById("delH").value) || 32.0,
+          stenosis_height_um: parseFloat(document.getElementById("delHSten").value) || 22.0,
+          optical_mode: document.getElementById("delOpt").value,
+          viscosity_ratio: parseFloat(document.getElementById("delVisc").value) || 1.0,
+        };
+        const res = await apiFetch("/api/delivery", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const opt = res.optimal_design;
+        const cv = res.tradeoff_curve;
+        const W = 560, H = 240, padL = 46, padR = 46, padT = 22, padB = 34;
+        const maxM = Math.max(...cv.map(c => c.cargo_load_pg), 1);
+        const maxD = Math.max(...cv.map(c => c.effective_delivery_ng), 0.01);
+        const sx = m => padL + (m / maxM) * (W - padL - padR);
+        const syD = d => H - padB - (d / maxD) * (H - padT - padB);
+        const syA = a => H - padB - (a / 100.0) * (H - padT - padB);
+
+        const pathD = cv.map((c, i) => `${i===0?"M":"L"}${sx(c.cargo_load_pg).toFixed(1)},${syD(c.effective_delivery_ng).toFixed(1)}`).join(" ");
+        const pathA = cv.map((c, i) => `${i===0?"M":"L"}${sx(c.cargo_load_pg).toFixed(1)},${syA(c.arrival_rate_pct).toFixed(1)}`).join(" ");
+        const pathT = cv.map((c, i) => `${i===0?"M":"L"}${sx(c.cargo_load_pg).toFixed(1)},${syA(c.persistent_trap_pct).toFixed(1)}`).join(" ");
+
+        box.innerHTML = `
+          <div class="kpi-strip">
+            <div class="kpi"><div class="k-lbl">推荐最优单藻负载 m*</div><div class="k-val">${opt.optimal_cargo_load_pg} <span style="font-size:12px">pg/cell</span></div></div>
+            <div class="kpi"><div class="k-lbl">安全高产负载窗口</div><div class="k-val">${opt.safe_load_window_pg[0]}–${opt.safe_load_window_pg[1]} <span style="font-size:12px">pg</span></div></div>
+            <div class="kpi"><div class="k-lbl">最大总有效到达剂量</div><div class="k-val" style="color:var(--teal)">${opt.max_effective_delivery_ng} <span style="font-size:12px">ng</span></div></div>
+            <div class="kpi"><div class="k-lbl">最优负载下到达率 / 卡死率</div><div class="k-val">${opt.arrival_rate_at_optimum_pct}% / <span style="color:var(--terracotta)">${opt.persistent_trap_at_optimum_pct}%</span></div></div>
+          </div>
+          <div class="grid2">
+            <div class="card">
+              <h3><span>有效载荷递送量倒 U 型权衡曲线 (${res.elapsed_ms} ms)</span></h3>
+              <svg viewBox="0 0 ${W} ${H}">
+                <rect x="${padL}" y="${padT}" width="${W-padL-padR}" height="${H-padT-padB}" fill="#F8FAFC" stroke="#CBD5E1"/>
+                <line x1="${sx(opt.optimal_cargo_load_pg)}" y1="${padT}" x2="${sx(opt.optimal_cargo_load_pg)}" y2="${H-padB}" stroke="#2A9D8F" stroke-dasharray="4,3" stroke-width="1.4"/>
+                <path d="${pathA}" fill="none" stroke="#1B4965" stroke-width="2"/>
+                <path d="${pathT}" fill="none" stroke="#D98B2B" stroke-width="1.6" stroke-dasharray="3,3"/>
+                <path d="${pathD}" fill="none" stroke="#C85A32" stroke-width="2.6"/>
+                ${cv.map(c => `<circle cx="${sx(c.cargo_load_pg)}" cy="${syD(c.effective_delivery_ng)}" r="3.4" fill="#C85A32"/>`).join("")}
+                <text x="${W/2}" y="${H-6}" font-size="11" fill="#334155" text-anchor="middle">单藻挂药量 m_cargo (0 → ${maxM} pg/cell)</text>
+                <text x="13" y="${H/2}" font-size="10.5" fill="#C85A32" font-weight="600" transform="rotate(-90 13 ${H/2})" text-anchor="middle">有效递送总量 D_eff (0 → ${maxD.toFixed(1)} ng)</text>
+                <text x="${W-10}" y="${H/2}" font-size="10.5" fill="#1B4965" font-weight="600" transform="rotate(90 ${W-10} ${H/2})" text-anchor="middle">到达率(蓝) / 卡死率(橙) %</text>
+              </svg>
+            </div>
+            <div class="card">
+              <h3><span>各挂药量档位定量明细表</span></h3>
+              <div style="max-height:245px;overflow-y:auto;">
+                <table>
+                  <thead><tr><th>负载 (pg)</th><th>等效粒径</th><th>降速 %</th><th>到达率 %</th><th>卡死率 %</th><th>有效递送 (ng)</th></tr></thead>
+                  <tbody>
+                    ${cv.map(c => `<tr style="${c.cargo_load_pg === opt.optimal_cargo_load_pg ? 'background:#ECFDF5;font-weight:600;' : ''}">
+                      <td>${c.cargo_load_pg}</td><td>${c.effective_diam_um} µm</td><td>${c.speed_drop_pct}%</td>
+                      <td>${c.arrival_rate_pct}%</td><td>${c.persistent_trap_pct}%</td><td>${c.effective_delivery_ng}</td>
+                    </tr>`).join("")}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>`;
+        refreshPresets();
+      } catch (e) {
+        box.innerHTML = `<div class="card" style="color:var(--terracotta)">推演失败: ${e.message}</div>`;
+      }
+    }
+
+    async function runRecommend() {
+      const box = document.getElementById("recommendResultBox");
+      box.innerHTML = `<div class="card">正在并行搜索 48 组 (粒径 × 基础游速 × 负载量) 帕累托最优微藻材料方案...</div>`;
+      try {
+        const body = {
+          target_height_um: parseFloat(document.getElementById("recH").value) || 22.0,
+          target_width_um: parseFloat(document.getElementById("recW").value) || 120.0,
+          target_shear_s_inv: parseFloat(document.getElementById("recShear").value) || 0.5,
+          target_temperature_c: parseFloat(document.getElementById("recTemp").value) || 22.0,
+          viscosity_ratio: parseFloat(document.getElementById("recVisc").value) || 1.0,
+          optical_mode: document.getElementById("recOpt").value,
+          species_preset: document.getElementById("speciesPreset").value,
+        };
+        const res = await apiFetch("/api/recommend", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const th = res.recommended_thresholds;
+        const hm = res.heatmap_2d;
+        const flat = hm.effective_delivery_ng.flat();
+        const mx = Math.max(...flat, 0.01);
+        let hmRows = "";
+        hm.diam_axis_um.forEach((d, ri) => {
+          hmRows += `<tr><td><strong>d = ${d} µm</strong></td>` + hm.cargo_axis_pg.map((m, ci) => {
+            const v = hm.effective_delivery_ng[ri][ci];
+            const a = (v / mx) * 0.75;
+            return `<td style="background:rgba(42,157,143,${a.toFixed(2)});font-weight:600;">${v.toFixed(1)} ng</td>`;
+          }).join("") + `</tr>`;
+        });
+
+        box.innerHTML = `
+          <div class="advice-banner"><strong>实验方案反向推荐结论：</strong>${res.recommendation_text_zh}</div>
+          <div class="kpi-strip">
+            <div class="kpi"><div class="k-lbl">建议裸藻粒径上限</div><div class="k-val">≤ ${th.max_safe_cell_diam_um} <span style="font-size:12px">µm</span></div></div>
+            <div class="kpi"><div class="k-lbl">最低基础游速要求</div><div class="k-val">≥ ${th.min_required_base_speed_um_s} <span style="font-size:12px">µm/s</span></div></div>
+            <div class="kpi"><div class="k-lbl">推荐单藻负载量</div><div class="k-val">${th.optimal_cargo_load_pg} <span style="font-size:12px">pg/cell</span></div></div>
+            <div class="kpi"><div class="k-lbl">预期到达率 / 有效递送</div><div class="k-val" style="color:var(--teal)">${th.expected_arrival_rate_pct}% / ${th.expected_effective_delivery_ng} ng</div></div>
+          </div>
+          <div class="grid2">
+            <div class="card">
+              <h3><span>(粒径 × 负载量) 有效递送剂量矩阵 (固定游速 ${hm.fixed_speed_um_s} µm/s)</span></h3>
+              <table>
+                <thead><tr><th>裸藻粒径 \\ 挂药量</th>${hm.cargo_axis_pg.map(m => `<th>${m} pg</th>`).join("")}</tr></thead>
+                <tbody>${hmRows}</tbody>
+              </table>
+            </div>
+            <div class="card">
+              <h3><span>帕累托最优微藻设计配方 Top-8 (${res.elapsed_ms} ms)</span></h3>
+              <table>
+                <thead><tr><th>裸粒径</th><th>基础游速</th><th>负载 (pg)</th><th>到达率</th><th>卡死率</th><th>递送量 (ng)</th></tr></thead>
+                <tbody>
+                  ${res.top_candidates.map(c => `<tr>
+                    <td>${c.cell_diam_um} µm</td><td>${c.base_speed_um_s} µm/s</td><td><strong>${c.cargo_load_pg}</strong></td>
+                    <td>${c.arrival_rate_pct}%</td><td>${c.persistent_trap_pct}%</td><td><strong>${c.effective_delivery_ng}</strong></td>
+                  </tr>`).join("")}
+                </tbody>
+              </table>
+            </div>
+          </div>`;
+        refreshPresets();
+      } catch (e) {
+        box.innerHTML = `<div class="card" style="color:var(--terracotta)">寻优失败: ${e.message}</div>`;
+      }
+    }
+
+    async function runCalibrate() {
+      const fp = document.getElementById("ctrlFilePath").value.trim() || document.getElementById("filePath").value.trim();
+      if (!fp) { alert("请先在左侧上传新批次对照视频或轨迹文件！"); return; }
+      const out = document.getElementById("calOutput");
+      out.innerHTML = "正在运行 6,141 参数耦合 LoRA 快速校准...";
+      const rawPts = document.getElementById("calCargoPts").value.trim();
+      let empPts = null;
+      if (rawPts) {
+        empPts = rawPts.split(",").map(s => s.trim().split(":").map(Number)).filter(p => p.length === 2 && !isNaN(p[0]) && !isNaN(p[1]));
+      }
+      const ch = document.getElementById("calH").value.trim();
+      try {
+        const res = await apiFetch("/api/calibrate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            profile_name: document.getElementById("calName").value.trim() || "NewBatch",
+            file_path: fp,
+            species_preset: document.getElementById("speciesPreset").value,
+            fps: parseFloat(document.getElementById("fpsInput").value) || 20.0,
+            pixel_size_um: parseFloat(document.getElementById("pixelSize").value) || 1.0,
+            cell_diam_um: parseFloat(document.getElementById("cellDiam").value) || 20.0,
+            known_height_um: ch ? parseFloat(ch) : null,
+            known_temperature_c: parseFloat(document.getElementById("calT").value) || 22.0,
+            empirical_cargo_points: empPts,
+          }),
+        });
+        await refreshPresets();
+        document.getElementById("profileSelect").value = res.profile_id;
+        out.innerHTML = `<div class="advice-banner"><strong>校准完成并已激活档案 <code>${res.profile_id}</code>！</strong><br/>实测基准均速 ${res.measured_base_speed_um_s} µm/s · LoRA 损失 ${res.lora_init_loss} → ${res.lora_final_loss} · 耗时 ${res.elapsed_ms} ms</div>`;
+      } catch (e) {
+        out.innerHTML = `<span style="color:var(--terracotta)">校准失败: ${e.message}</span>`;
+      }
+    }
+
+    function exportProbeCsv() {
+      if (!lastProbeResult) return;
+      const rows = [["变量", "点估计", "单位", "90%可信下界", "90%可信上界", "可辨识度O_k", "是否可辨识", "说明"]];
+      for (const r of lastProbeResult.environment_probing) {
+        rows.push([
+          r.label_zh,
+          r.mean ?? "",
+          r.unit,
+          r.ci90 ? r.ci90[0] : "",
+          r.ci90 ? r.ci90[1] : "",
+          r.observability_score,
+          r.in_scope ? "是" : "否",
+          r.note_zh,
+        ]);
+      }
+      const csvContent = "\uFEFF" + rows.map(r => r.map(x => `"${String(x).replace(/"/g, '""')}"`).join(",")).join("\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "algaeprobe_environment_report.csv";
+      a.click();
+    }
+
+    refreshPresets();
+  </script>
+</body>
+</html>

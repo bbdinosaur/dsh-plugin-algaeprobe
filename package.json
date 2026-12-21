@@ -1,0 +1,57 @@
+{
+  "name": "dsh-plugin-algaeprobe",
+  "version": "0.1.0",
+  "description": "AlgaeProbe Studio for DeepSeek Harness: CPU-lightweight microalgae microenvironment probing, spatial anomaly maps, cargo delivery optimization, reverse parameter recommendation, and batch video/trajectory analysis.",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./client": {
+      "default": "./lib/client.js"
+    },
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "python_engine",
+    "standalone",
+    "scripts",
+    "cordis.patch.yml",
+    "SKILL.md",
+    "start_mac.command",
+    "start_windows.bat",
+    "install_dsh_mac.command",
+    "install_dsh_windows.bat"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-runtime",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  },
+  "engines": {
+    "dsh": ">=0.1.0-rc.1 <0.3.0",
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "setup:python": "node scripts/setup_python.mjs",
+    "install:dsh": "node scripts/install_to_dsh.mjs install",
+    "uninstall:dsh": "node scripts/install_to_dsh.mjs uninstall",
+    "standalone": "node scripts/run_standalone.mjs"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.1",
+    "@deepseek-ai/dsh-tools": ">=0.1.0-rc.1"
+  },
+  "license": "MIT"
+}
